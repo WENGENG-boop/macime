@@ -3,307 +3,258 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>macime: type less, in English and Chinese</title>
-<meta name="description" content="macime is an input method for Windows. It finishes your English words as you type, and writes Chinese from pinyin. Both run on your own PC.">
+<title>macime: an input method for Windows</title>
+<meta name="description" content="macime finishes your English words, writes Chinese from pinyin, sends it in English and takes dictation. Typing is worked out on your own PC.">
 <style>
 @font-face{font-family:Host;src:url(host.woff2) format("woff2");font-weight:300 800;font-display:swap}
 /* Chinese quotation marks are as wide as a character, which the Latin font does not have. */
 @font-face{font-family:Marks;src:local("PingFang SC"),local("Noto Sans SC"),local("Microsoft YaHei UI"),local("Microsoft YaHei");unicode-range:U+2014,U+2018-201D,U+2026}
 :root{color-scheme:light dark;
-  --bg:light-dark(#f5f7f9,#0b0e12);--ink:light-dark(#0d1218,#edf1f5);--dim:light-dark(#5b6673,#8d98a6);
-  --rule:light-dark(#d9dfe6,#222932);--tile:light-dark(#e9edf2,#12161c);--card:light-dark(#fff,#191e26);
-  --grid:light-dark(#0d12180f,#ffffff0d);--pen:light-dark(#006fe8,#3b9bff);--blue:light-dark(#007aff,#0a84ff);
-  --left:clamp(168px,29vw,440px);--right:max(6vw,calc(100vw - var(--left) - 760px))}
-:root[data-theme=light]{color-scheme:light}
-:root[data-theme=dark]{color-scheme:dark}
+  --bg:light-dark(#fff,#0c0d10);--ink:light-dark(#0b0c0e,#f2f3f5);--dim:light-dark(#5a5e66,#9ca1ab);--rule:light-dark(#e2e3e6,#2a2d34);
+  --field:light-dark(#0a64ff,#0a3fb0);--on:#fff;--soft:light-dark(#dbe7ff,#c3d3f7);
+  --key:light-dark(#fff,#15171c);--lip:light-dark(#b9cffb,#05070b);--legend:light-dark(#0b0c0e,#e9ebee);
+  --named:light-dark(#0b0c0e,#fff);--named-ink:light-dark(#fff,#0b0c0e);--named-lip:light-dark(#000,#aab4c8);
+  --night:light-dark(#0b0c0e,#17191f);--blue:light-dark(#007aff,#0a84ff);
+  --side:max(5vw,18px,calc((100vw - 1240px)/2))}
 *{box-sizing:border-box;min-width:0}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Host,"PingFang SC","Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Host,"PingFang SC","Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 :lang(zh-CN){font-family:Marks,Host,"PingFang SC","Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
-html:lang(zh-CN) body{line-height:1.75}
+[lang=en]{font-family:Host,"Segoe UI",sans-serif}
 h1,h2,h3,p,ul,ol,dl,dd{margin:0;padding:0;list-style:none}
-h1,h2,h3{font-weight:500}
-h1{font-size:clamp(36px,4vw,52px);line-height:1.1;letter-spacing:-.025em;text-wrap:balance}
-h2{font-size:clamp(28px,3vw,40px);line-height:1.25;letter-spacing:-.01em;text-wrap:balance}
-h3{font-size:16px}
-a{color:inherit;text-underline-offset:.25em;text-decoration-thickness:1px}
+h1,h2{font-weight:600;letter-spacing:-.03em;text-wrap:balance}
+h1{font-size:clamp(34px,4.4vw,60px);line-height:1.04}
+h2{font-size:clamp(30px,3.6vw,48px);line-height:1.1}
+h3{font-size:19px;font-weight:600;line-height:1.35}
+:lang(zh-CN) h1,:lang(zh-CN) h2{letter-spacing:0;line-height:1.2}
+a{color:inherit;text-underline-offset:.22em;text-decoration-thickness:1px}
 button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
-:focus-visible{outline:2px solid var(--blue);outline-offset:4px;border-radius:4px}
-.dim{color:var(--dim)}
-.lead{margin-top:16px;max-width:35em;color:var(--dim);text-wrap:pretty}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px;border-radius:6px}
+.band{padding:clamp(72px,10vw,140px) var(--side)}
+.lead{margin-top:16px;max-width:36em;color:var(--dim);text-wrap:pretty}
+.small{font-size:14px;line-height:1.6;color:var(--dim)}
+.go{display:inline-flex;align-items:center;min-height:52px;padding:0 26px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none}
+.go:hover{opacity:.85}
 
-/* sidebar: mark on top, sections in the middle, settings and sound at the foot */
-nav{position:fixed;inset:0 auto 0 0;z-index:10;display:flex;flex-direction:column;align-items:flex-start;padding:32px;font-size:15px;line-height:20px;pointer-events:none}
-nav>*{pointer-events:auto}
-nav a,nav button{color:var(--dim);text-decoration:none;transition:color .2s}
-nav a:hover,nav button:hover,nav [aria-current],.set:hover .open,.set.on .open{color:var(--ink)}
-.logo{position:relative;display:flex;height:24px;color:var(--ink)}
-.logo::before{content:"";position:absolute;inset:-12px}
-.logo i{position:relative;z-index:1;width:24px;height:24px;border-radius:6px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-style:normal;font-weight:500;font-size:14px;line-height:1}
-.logo span{overflow:hidden;padding-left:9px;line-height:23px;font-size:17px;font-weight:500}
-.logo b{display:block;font-weight:500;transform:translateX(-115%);transition:transform .5s cubic-bezier(.2,.9,.25,1)}
-.logo:hover b,.logo:focus-visible b{transform:none}
-.index{margin:auto 0;display:grid;justify-items:start}
-.index a{padding:4.5px 0}
-.here{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none;fill:none;stroke:var(--pen);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.set{position:relative}
-.set .open{position:relative}
-.set .open::before{content:"";position:absolute;inset:-12px -16px}
-.pop{position:absolute;left:-8px;bottom:calc(100% + 10px);width:clamp(260px,calc(var(--left) - 48px),330px);padding:12px 12px 16px;border-radius:14px;background:var(--card);
-  box-shadow:0 0 0 1px light-dark(#0000000f,#ffffff1f),0 10px 30px light-dark(#00000014,#00000080);opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .18s,transform .3s cubic-bezier(.2,.9,.25,1),visibility 0s .18s}
-.pop::after{content:"";position:absolute;inset:100% 0 auto;height:14px}
-.set:hover .pop,.set.on .pop{opacity:1;visibility:visible;transform:none;transition-delay:.06s,.06s,0s}
-.pop div{border-radius:8px;overflow:hidden;display:grid}
-.pop div div{border-radius:0;height:74px;padding-left:18px;align-content:center;justify-content:start;color-scheme:light;background:#e3e8ee}
-.pop div div+div{color-scheme:dark;background:#30343b}
-.pop h3{margin:12px 4px 2px}
-.pop p{margin:0 4px;font-size:14px;line-height:1.55;color:var(--dim)}
-.foot{display:flex;align-items:center;gap:26px;margin-top:22px}
-.lang{position:relative}.lang::before{content:"";position:absolute;inset:-12px -10px}
-.snd{position:relative;height:20px}
-.snd::before{content:"";position:absolute;inset:-10px -14px}
-.snd svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
-.snd[aria-pressed=true] .no,.snd[aria-pressed=false] .yes{display:none}
+header{display:flex;align-items:center;gap:clamp(14px,2.4vw,32px);padding:20px var(--side);font-size:15px}
+header a{text-decoration:none;padding:10px 0}
+header a:hover{text-decoration:underline}
+header .mark{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:19px;font-weight:600}
+.mark i{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--blue);color:#fff;font-style:normal;font-size:18px;line-height:1}
+#lang{padding:10px 0;color:var(--dim)}#lang:hover{color:var(--ink)}
 
-/* the candidate bar: the numbers are those of Theme in crates/ui/src/lib.rs, times --k */
-.bar{--k:1;display:inline-flex;height:calc(34px*var(--k));padding:calc(4px*var(--k));border-radius:calc(13px*var(--k));white-space:nowrap;
-  background:light-dark(#f9f9faf5,#28282af5);
+/* the first screen: what it is, a line being typed, and the keyboard that types it */
+.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 48px;align-items:end;padding:clamp(12px,2.4vh,40px) var(--side) 0}
+.get{display:grid;gap:8px;justify-items:end;text-align:right}
+.modes{display:flex;flex-wrap:wrap;gap:4px 26px;padding:clamp(16px,3vh,40px) var(--side) 0;font-size:15px}
+.modes button{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--dim)}
+.modes button:hover,.modes [aria-pressed=true]{color:var(--ink)}
+kbd{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 8px;border-radius:6px;font:600 13px/1 Host,"Microsoft YaHei UI",sans-serif;border:1px solid var(--rule);background:var(--bg);color:inherit;white-space:nowrap}
+.modes [aria-pressed=true] kbd{background:var(--blue);border-color:var(--blue);color:#fff}
+#stage{position:relative;padding:clamp(6px,1.4vh,18px) var(--side) 0;cursor:text;outline:0}
+#line{min-height:clamp(108px,14vh,150px);padding-top:6px;font-size:clamp(27px,3.9vw,54px);line-height:1.25;letter-spacing:-.02em;overflow-wrap:anywhere}
+#line:lang(zh-CN){letter-spacing:0}
+#word.py{text-decoration:underline 3px var(--blue);text-underline-offset:.2em}
+#line i{display:inline-block;width:3px;height:1.05em;margin-left:3px;vertical-align:-.17em;background:var(--blue)}
+#stage:focus #line i{box-shadow:0 0 0 1px var(--blue)}
+#tell{position:absolute;right:var(--side);bottom:calc(100% + 11px);font-size:14px;color:var(--dim)}
+/* the candidate bar and the hint: the numbers are those of Theme in crates/ui/src/lib.rs, times --k */
+.bar,.plate{--k:1.3;position:absolute;z-index:2;display:inline-flex;height:calc(34px*var(--k));padding:calc(4px*var(--k));border-radius:calc(13px*var(--k));white-space:nowrap;background:light-dark(#f9f9fa,#28282a);
   box-shadow:0 0 0 .5px light-dark(#0000002e,#000000a0),inset 0 0 0 1px light-dark(#ffffffe6,#ffffff38),0 calc(5px*var(--k)) calc(16px*var(--k)) light-dark(#0000002e,#00000080)}
+.bar[hidden],.plate[hidden]{display:none}
 .bar>*{flex:none;display:flex;align-items:center;gap:calc(5px*var(--k));padding:0 calc(9px*var(--k));border-radius:calc(9px*var(--k));font-size:calc(16px*var(--k));line-height:1;color:light-dark(#000000e6,#ffffffe6)}
 .bar small{font-size:calc(11px*var(--k));opacity:.55}
-.bar .on{background:var(--blue);color:#fff}
-.bar .on small{opacity:.85}
+.bar .on{background:var(--blue);color:#fff}.bar .on small{opacity:.85}
+.plate{align-items:center;gap:12px;padding:0 9px 0 14px;font-size:21px}
+.plate span span{opacity:.5}
+.plate b{padding:4px 8px;border-radius:7px;font-size:13px;font-weight:600;line-height:1;background:light-dark(#0000000f,#ffffff1a)}
+.plate.hit b{background:var(--blue);color:#fff}
 
-main,footer{margin-left:var(--left);margin-right:var(--right)}
-section{padding-top:clamp(110px,17vh,170px)}
-#top{min-height:100vh;min-height:100svh;padding-block:40px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
-.go{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:10px;background:var(--ink);color:var(--bg);text-decoration:none;font-size:15px;transition:opacity .2s}
-.go:hover{opacity:.82}
+.board{background:var(--field);padding:clamp(18px,3.6vh,40px) var(--side) clamp(22px,4vh,48px)}
+.keys{--u:calc((100% - 14*var(--g))/15);--g:clamp(3px,.6vw,8px);display:grid;gap:var(--g);user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.keys div{display:flex;gap:var(--g)}
+.keys span{flex:1 1 0;display:flex;flex-direction:column;justify-content:space-between;height:clamp(34px,min(5.1vw,7vh),70px);padding:clamp(4px,.75vw,10px) clamp(5px,.85vw,12px);border-radius:clamp(5px,.8vw,11px);background:var(--key);color:var(--legend);
+  box-shadow:0 clamp(2px,.35vw,5px) 0 var(--lip);font-size:clamp(11px,1.35vw,18px);line-height:1.1;cursor:pointer;overflow:hidden;white-space:nowrap;transition:transform .07s,box-shadow .07s,background .12s}
+.keys small{font-size:clamp(9px,.95vw,13px);opacity:.72}
+.keys .named{background:var(--named);color:var(--named-ink);box-shadow:0 clamp(2px,.35vw,5px) 0 var(--named-lip);font-weight:600}
+.keys .named small{font-weight:400}
+.keys .down{transform:translateY(clamp(2px,.35vw,5px));box-shadow:none;background:light-dark(#a9c7ff,#3f7dff)}
+.keys .named.down{background:var(--blue);color:#fff;box-shadow:inset 0 0 0 2px #ffffffb3}
 
-/* the line being typed, the candidate bar, and below them how the keys are read: a column for each key */
-.try{--c:38px;--pad:clamp(16px,4vw,36px);position:relative;width:100%;height:420px;margin:32px 0 12px;border-radius:14px;background:var(--tile);cursor:text;overflow:hidden}
-.try::before{content:"";position:absolute;inset:0 0 0 var(--pad);background:repeating-linear-gradient(90deg,var(--grid) 0 1px,transparent 1px var(--c));-webkit-mask:linear-gradient(transparent 30%,#000 62%);mask:linear-gradient(transparent 30%,#000 62%)}
-.try:focus{outline:2px solid var(--blue);outline-offset:0;border-radius:14px}
-.say{position:absolute;left:var(--pad);right:var(--pad);bottom:314px;font-size:clamp(23px,2.7vw,34px);line-height:1.35;overflow-wrap:anywhere}
-.say u{text-decoration-thickness:2px;text-decoration-color:var(--blue);text-underline-offset:.26em}
-.say i{display:inline-block;width:2px;height:1.05em;margin-left:2px;vertical-align:-.16em;background:var(--blue)}
-.try .bar{--k:1.2;position:absolute;top:122px;z-index:1}
-.try .bar[hidden]{display:none}
-.keys{position:absolute;left:var(--pad);right:0;bottom:22px;height:178px;transition:opacity .3s}
-.keys.old{opacity:.4}
-.keys b,.keys span{position:absolute;display:grid;place-items:center;overflow:hidden;white-space:nowrap}
-.keys b{top:0;width:var(--c);height:26px;font-weight:500;font-size:14px;color:var(--dim)}
-.keys span{height:30px;border-radius:7px;font-size:15px;line-height:1;color:var(--dim);box-shadow:inset 0 0 0 1px var(--rule)}
-.keys .on{background:var(--blue);color:#fff;box-shadow:none}
-/* English: the guess under the word, and below it how likely each word is, a tenth to a column */
-#en::before{display:none}
-.count{position:absolute;top:22px;right:var(--pad);font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}
-.try .plate{--k:1.2;position:absolute;top:122px;z-index:1;height:38px;font-size:19px;white-space:nowrap}
-.plate[hidden]{display:none}
-.plate .cap{transition:background .15s,color .15s}
-.plate.hit .cap{background:var(--blue);color:#fff}
-.guess{--w:clamp(104px,20%,150px);position:absolute;left:var(--pad);right:var(--pad);bottom:0;height:214px;padding-top:36px;transition:opacity .3s}
-.guess.old{opacity:.4}
-.guess::before{content:"";position:absolute;inset:0 0 0 var(--w);border-right:1px solid var(--grid);background:repeating-linear-gradient(90deg,var(--grid) 0 1px,transparent 1px 10%);-webkit-mask:linear-gradient(transparent,#000 40%);mask:linear-gradient(transparent,#000 40%)}
-.guess p{position:relative;display:grid;grid-template-columns:var(--w) minmax(0,1fr);align-items:center;height:30px;margin-bottom:7px;font-size:15px;line-height:1.2;color:var(--dim)}
-.guess p>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.guess .on{color:var(--ink)}
-.guess b{position:relative;height:30px;border-radius:0 7px 7px 0;font-weight:400;background:light-dark(#0d121814,#ffffff17);transition:width .18s}
-.guess .on b{background:var(--blue)}
-.guess small{position:absolute;left:100%;top:0;padding-left:8px;font-size:13px;line-height:30px;color:var(--dim)}
-.guess .in small{left:auto;right:100%;padding:0 10px 0 0;color:inherit}.guess .in b{color:var(--ink)}.guess .on.in b{color:#fff}
-.guess .in small{right:0}
-.hint{font-size:14px;color:var(--dim);min-height:1.65em;margin-bottom:24px}
-.rows{margin-top:40px;border-bottom:1px solid var(--rule)}
-.rows>*{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,3fr) minmax(0,3fr);gap:4px 24px;align-items:baseline;padding:20px 0;border-top:1px solid var(--rule)}
-.rows .big{font-size:clamp(19px,2vw,24px);line-height:1.4}
-.rows.duo>*{grid-template-columns:minmax(0,2fr) minmax(0,5fr)}
-dt{font-weight:500}
+/* one word, three ways to spell it */
+.ways{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:32px clamp(24px,5vw,80px);align-items:center;margin-top:clamp(36px,5vw,64px)}
+.ways li{display:flex;align-items:center;gap:18px;padding:16px 0;border-top:1px solid var(--rule)}
+.ways li:last-child{border-bottom:1px solid var(--rule)}
+.ways .caps{display:flex;flex-wrap:wrap;gap:4px;flex:1}
+.ways .caps b{display:grid;place-items:center;width:clamp(24px,2.6vw,36px);height:clamp(28px,2.9vw,40px);border-radius:7px;border:1px solid var(--rule);font-weight:500}
+.ways .caps b.first{background:var(--blue);border-color:var(--blue);color:#fff}
+.ways .n{flex:none;font-size:15px;color:var(--dim)}
+.big{font-size:clamp(64px,8.6vw,128px);line-height:1.05;font-weight:600;white-space:nowrap}
+.same{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px clamp(24px,5vw,80px);margin-top:clamp(64px,8vw,110px)}
+.same h2{grid-column:1/-1}.same .lead{grid-column:1/-1;margin-top:-24px}
+.same>p:not(.lead){font-size:clamp(26px,3.1vw,42px);line-height:1.9;font-weight:500}
+ruby{color:var(--blue)}rt{font:500 16px/1 Host,sans-serif;color:var(--dim);letter-spacing:.02em}
+.same small{display:block;font-size:15px;line-height:1.5;font-weight:400;color:var(--dim)}
+html:lang(zh-CN) .en{display:none!important}
 
-.score{width:100%;margin-top:40px;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.score th{font-weight:400;color:var(--dim);text-align:left;padding:12px 24px 12px 0}
-.score td{padding:14px 24px 14px 0;border-top:1px solid var(--rule);font-size:clamp(24px,2.6vw,34px);line-height:1.2;letter-spacing:-.02em}
-.score td small{font-size:.55em;margin-left:.1em;color:var(--dim)}
-.score tr>:first-child{width:40%}.score tbody th{border-top:1px solid var(--rule);color:var(--ink)}
+.night{background:var(--night);color:#f2f3f5;--dim:#a4a9b3;--rule:#ffffff24}
+.score{display:grid;gap:clamp(18px,2.2vw,28px);margin-top:clamp(36px,5vw,64px)}
+.score li{display:grid;grid-template-columns:minmax(150px,240px) minmax(0,1fr);gap:4px 28px;align-items:center}
+.score span{font-size:16px;line-height:1.4;color:var(--dim)}
+.score b{display:flex;align-items:center;justify-content:flex-end;height:clamp(54px,6vw,84px);padding-right:18px;border-radius:12px;background:#2a2d35;font-size:clamp(26px,3.6vw,50px);font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.score .top b{background:#0a64ff}
 
-.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:40px}
-.pair div.t{height:200px;padding:0 24px;border-radius:14px;background:var(--tile);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:14px;font-size:20px;line-height:1.4;overflow:hidden}
-.pair u{text-decoration-color:var(--blue);text-decoration-thickness:2px;text-underline-offset:.28em}
-.key{display:inline-grid;place-items:center;min-width:44px;height:40px;margin-bottom:22px;padding:0 14px;border-radius:9px;background:var(--card);font-size:15px;line-height:1;box-shadow:inset 0 -3px 0 var(--tile),0 0 0 1px var(--rule)}
-#context .key{min-width:148px}
-html:lang(zh-CN) .en{display:none}
-[lang=en]{font-family:Host,"Segoe UI",sans-serif}
-.pair div.wide{grid-column:1/-1;height:176px;font-size:clamp(20px,1.7vw,24px)}
-.wide .from{color:var(--dim)}.wide .to{gap:10px 14px}
-.ends{display:flex;flex-wrap:wrap;gap:12px 32px;margin-top:20px}.ends li{display:flex;align-items:center;gap:10px;font-size:15px}
-.t .dim{font-size:14px}
-.to{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
-.cap{flex:none;padding:4px 9px;border-radius:7px;background:var(--card);box-shadow:0 0 0 1px var(--rule),0 1px 0 1px var(--rule);font-size:13px;line-height:18px;color:var(--dim)}
-.plate{display:inline-flex;align-items:center;height:32px;padding:0 6px 0 10px;border-radius:10px;gap:10px;background:var(--card);box-shadow:0 0 0 1px var(--rule),0 4px 14px light-dark(#0000001a,#00000080);font-size:17px}
-.plate .cap{padding:1px 6px;font-size:11.5px;line-height:16px;box-shadow:none;background:var(--tile)}
-.ink{display:block;width:54px;height:24px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--rule),0 3px 10px light-dark(#0000001a,#00000080);color:var(--blue)}
-.small{margin-top:18px;font-size:14px;color:var(--dim);max-width:44em}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.two>*{padding:clamp(64px,8vw,112px) clamp(20px,5vw,80px)}
+.two>:first-child{padding-left:var(--side)}.two>:last-child{padding-right:var(--side);background:light-dark(#f1f1f2,#15171c)}
+.talk{display:grid;gap:14px;justify-items:start;margin:36px 0 30px;font-size:clamp(21px,2vw,27px);line-height:1.4;font-weight:500;min-height:150px;align-content:center}
+.talk .from{color:var(--dim);font-weight:400}
+.ink{display:block;width:72px;height:32px;color:var(--blue)}
+.ends{display:flex;flex-wrap:wrap;gap:10px 26px;font-size:15px;color:var(--dim)}.ends li{display:flex;gap:9px;align-items:center}
+.ends+.small{margin-top:18px}
 
-.qs{margin-top:40px;border-bottom:1px solid var(--rule)}
+.leaves{margin-top:clamp(32px,4vw,56px)}
+.leaves div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,2fr) minmax(0,5fr);gap:4px 28px;align-items:baseline;padding:20px 0;border-top:1px solid var(--rule)}
+.leaves div:last-child{border-bottom:1px solid var(--rule)}
+dt{font-weight:600}.leaves dd:last-child{color:var(--dim)}
+.leaves b{font-weight:600;color:var(--blue)}
+
+#install{background:var(--field);color:var(--on);--dim:var(--soft);--rule:#ffffff40}
+#install .go{margin-top:30px;background:#fff;color:#0b0c0e}
+#install .small{margin-top:14px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px clamp(24px,4vw,56px);margin-top:clamp(44px,6vw,72px)}
+.steps p{margin-top:8px;color:var(--dim)}
+.qs{margin-top:clamp(44px,6vw,72px);border-bottom:1px solid var(--rule)}
 details{border-top:1px solid var(--rule)}
-.steps+.qs{margin-top:56px}
-summary{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:15px 0;cursor:pointer;list-style:none}
+summary{display:flex;justify-content:space-between;align-items:center;gap:20px;min-height:60px;font-weight:600;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
-summary::after{content:"";flex:none;width:12px;height:12px;opacity:.6;background:linear-gradient(currentColor 0 0) center/100% 1px no-repeat,linear-gradient(currentColor 0 0) center/1px 100% no-repeat}
-[open]>summary::after{background-size:100% 1px,0 0}
-details p{max-width:36em;padding-bottom:20px;color:var(--dim)}
+summary::after{content:"";flex:none;width:14px;height:14px;background:linear-gradient(currentColor 0 0) center/100% 2px no-repeat,linear-gradient(currentColor 0 0) center/2px 100% no-repeat}
+[open]>summary::after{background-size:100% 2px,0 0}
+details p{max-width:42em;padding-bottom:22px;color:var(--dim)}
+footer{padding:36px var(--side) 48px;font-size:14px;color:var(--dim)}
+footer p{max-width:62em}footer p+p{margin-top:8px}
 
-.steps{margin-top:40px;display:grid;gap:26px}
-.code{display:flex;align-items:center;gap:12px;margin-top:8px;padding:6px 6px 6px 18px;border-radius:12px;background:var(--tile)}
-.code code{flex:1;font:14px/1.6 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
-.code button{flex:none;height:44px;padding:0 14px;border-radius:8px;font-size:14px;color:var(--dim)}
-.code button:hover{color:var(--ink)}
-footer{margin-top:clamp(110px,17vh,170px);padding:24px 0 36px;font-size:14px;color:var(--dim)}
-
-@media(max-width:820px){nav{padding:28px 20px}.rows>*{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.rows>*>:last-child{grid-column:1/-1}.rows.duo>*{grid-template-columns:minmax(0,1fr)}.pair{grid-template-columns:minmax(0,1fr)}.pair div.t{height:auto;min-height:150px;padding-block:24px}}
-/* no margin to stand in: the sidebar becomes a line at the top of the page */
-@media(max-width:600px){
-  :root{--left:20px;--right:20px}
-  nav{position:absolute;inset:0 0 auto;flex-direction:row;align-items:center;justify-content:space-between;padding:20px}
-  .index{display:block;margin:0}.index a:not(:last-child),.here,.set,.snd{display:none}.foot{margin:0}.index a{padding:12px 0}.foot{order:3}.index{margin-left:auto!important;margin-right:24px!important}
-  #top{padding-top:88px}.try .bar{--k:1.05}.keys b{font-size:12px}.keys span{font-size:13px;border-radius:5px}}
-@media(prefers-reduced-motion:no-preference){
-  .say i{animation:blink 1.1s steps(1) infinite}
-  .here g{transform-box:fill-box;transform-origin:center;animation:shake .9s steps(1) infinite}
-  .here.fly g{animation:none}}
+@media(max-width:900px){.head{grid-template-columns:minmax(0,1fr)}.get{justify-items:start;text-align:left}
+  .ways,.two,.steps{grid-template-columns:minmax(0,1fr)}.two>*{padding-inline:var(--side)!important}.leaves div{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.leaves dd:last-child{grid-column:1/-1}#tell{position:static;padding-bottom:8px}}
+@media(max-width:600px){header .to{display:none}.same{grid-template-columns:minmax(0,1fr)}.score li{grid-template-columns:minmax(0,1fr)}.bar,.plate{--k:1.1}.plate{font-size:18px}
+  .keys small{display:none}.keys span{padding:0 2px;height:42px;align-items:center;justify-content:center}.modes{gap:0 18px}.modes button{font-size:14px}}
+@media(prefers-reduced-motion:no-preference){#line i{animation:blink 1.1s steps(1) infinite}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
 @keyframes blink{55%{opacity:0}}
-@keyframes shake{33%{transform:rotate(1.6deg) translateY(.3px)}66%{transform:rotate(-1.4deg)}}
 </style>
 </head>
 <body>
-<nav aria-label="Sections" data-zh-label="页面目录">
-  <a class="logo" href="#top" aria-label="macime, back to top" data-zh-label="macime，回到顶部"><i aria-hidden="true" lang="zh-CN">拼</i><span aria-hidden="true"><b>macime</b></span></a>
-  <div class="index">
-    <a href="#top" data-zh="打英文">English</a>
-    <a href="#chinese" data-zh="打中文">Chinese</a>
-    <a href="#context" data-zh="看前文">Context</a>
-    <a href="#translate" data-zh="翻译">Translate</a>
-    <a href="#voice" data-zh="语音">Voice</a>
-    <a href="#privacy" data-zh="隐私">Privacy</a>
-    <a href="#install" data-zh="安装">Install</a>
-  </div>
-  <div class="set" id="set">
-    <button class="open" type="button" aria-expanded="false" aria-controls="pop" data-zh="设置">Settings</button>
-    <div class="pop" id="pop">
-      <div aria-hidden="true" lang="zh-CN"><div><span class="bar"><span class="on"><small>1</small>今天</span><span><small>2</small>金天</span><span><small>3</small>进天</span></span></div><div><span class="bar"><span class="on"><small>1</small>今天</span><span><small>2</small>金天</span><span><small>3</small>进天</span></span></div></div>
-      <h3 data-zh="候选框可以调">Make the bar yours</h3>
-      <p data-zh="跟随系统、浅色或深色，四种大小，每页 5 到 9 个候选。右键点任务栏上的“中”打开。">Light, dark or like Windows, four sizes, 5 to 9 candidates a page. Right-click 中 in the taskbar.</p>
-    </div>
-  </div>
-  <div class="foot">
-    <button class="lang" id="lang" type="button" lang="zh-CN">中文</button>
-    <button class="snd" id="snd" type="button" aria-pressed="false" aria-label="Typing sound" data-zh-label="打字声音"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.500h2.500L10 4v12l-4.500-3.500H3z"/><path class="yes" d="M12.800 7.600q1.500 2.400 0 4.800M15.300 5.800q2.700 4.200 0 8.400"/><path class="no" d="M13.300 8l4 4M17.300 8l-4 4"/></svg></button>
-  </div>
-  <svg class="here" id="here" aria-hidden="true"><g><path/><path/></g></svg>
-</nav>
-
-<main>
-<header id="top">
-  <h1 data-zh="打一半，按 Tab">Type half the word. Press Tab.</h1>
-  <p class="lead" data-zh="macime 是 Windows 上的输入法。打英文时，它猜出你要打的词；打中文时，它读懂你的拼音。两样都在你自己的电脑上算。">macime is an input method for Windows. It finishes your English words as you type, and turns pinyin into Chinese. Both run on your own PC.</p>
-  <div class="try" id="en" tabindex="0" role="group" aria-label="Try it: type English, press Tab to take the guess" data-zh-label="试打区，直接打英文，按 Tab 补全">
-    <p class="count" id="count" aria-hidden="true"></p>
-    <p class="say" lang="en"><span id="endone">See you </span><span id="enword">tom</span><i></i></p>
-    <span class="plate" id="plate" lang="en"><span><span class="dim">tom</span>orrow</span><span class="cap">Tab</span></span>
-    <div class="guess" id="guess" lang="en" aria-hidden="true"></div>
-  </div>
-  <p class="hint" id="enhint"></p>
-  <a class="go" href="#install" data-zh="安装 macime">Install macime</a>
+<header>
+  <a class="mark" href="#top"><i aria-hidden="true" lang="zh-CN">拼</i>macime</a>
+  <a class="to" href="#chinese" data-zh="打中文">Chinese</a>
+  <a class="to" href="#translate" data-zh="翻译和语音">Translate, speak</a>
+  <a class="to" href="#privacy" data-zh="隐私">Privacy</a>
+  <a class="to" href="#install" data-zh="安装">Install</a>
+  <button id="lang" type="button" lang="zh-CN">中文</button>
 </header>
 
-<section id="chinese">
-  <span class="key" aria-hidden="true">Shift</span>
-  <h2 data-zh="按一下 Shift，打中文">Tap Shift, and write Chinese</h2>
-  <p class="lead" data-zh="全拼、首字母、英文可以放在同一行里，不用先选模式。">Spell the pinyin out, shorten it to initials, or drop in an English word. It all goes in one line.</p>
-  <div class="try" id="try" tabindex="0" role="group" aria-label="Try it: type pinyin, press space to choose" data-zh-label="试打区，直接输入拼音，空格选词">
-    <p class="say" lang="zh-CN"><span id="text"></span><u id="typed">jin tian wan shang chi shen me</u><i></i></p>
-    <div class="bar" id="bar" lang="zh-CN"><span class="on"><small>1</small>今天晚上吃什么</span><span><small>2</small>今天晚上</span></div>
-    <div class="keys" id="keys" lang="zh-CN" aria-hidden="true"></div>
+<main id="top">
+<div class="head">
+  <div>
+    <h1 data-zh="打一半，按 Tab">Type half the word. Press Tab.</h1>
+    <p class="lead" data-zh="macime 是 Windows 上的输入法。补全英文单词，用拼音打中文，把中文译成英文发出去，也能说话出字。打字全在你自己的电脑上算。">macime is an input method for Windows. It finishes English words, writes Chinese from pinyin, sends it in English, and takes dictation. Typing is worked out on your own PC.</p>
   </div>
-  <p class="hint" id="hint"></p>
-  <ul class="rows">
-    <li><span class="big">ming tian jian</span><span class="big" lang="zh-CN">明天见</span><span class="dim" data-zh="全拼">See you tomorrow</span></li>
-    <li><span class="big">m t j</span><span class="big" lang="zh-CN">明天见</span><span class="dim" data-zh="只打首字母">The same, in three keys</span></li>
-    <li><span class="big">zhou m qu b j</span><span class="big" lang="zh-CN">周末去北京</span><span class="dim" data-zh="半全半缩">To Beijing this weekend</span></li>
-    <li><span class="big">zai github shang</span><span class="big" lang="zh-CN">在GitHub上</span><span class="dim" data-zh="夹着英文">On GitHub</span></li>
+  <div class="get">
+    <a class="go" href="https://github.com/WENGENG-boop/macime/releases/latest" data-zh="下载 Windows 版">Download for Windows</a>
+    <span class="small" data-zh="433 MB，64 位 Windows 10 或 11">433 MB, for 64-bit Windows 10 or 11</span>
+  </div>
+</div>
+<div class="modes" id="modes" role="group" aria-label="What to show" data-zh-label="看哪一样">
+  <button type="button" data-mode="en" aria-pressed="true"><kbd>Tab</kbd><span data-zh="补全英文">Finish a word</span></button>
+  <button type="button" data-mode="zh" aria-pressed="false"><kbd>Shift</kbd><span data-zh="打中文">Write Chinese</span></button>
+  <button type="button" data-mode="send" aria-pressed="false"><kbd>Tab</kbd><span data-zh="译成英文">Send it in English</span></button>
+  <button type="button" data-mode="talk" aria-pressed="false"><kbd>Alt `</kbd><span data-zh="说话出字">Speak</span></button>
+</div>
+<div id="stage" tabindex="0" role="group" aria-label="Try it: type English and press Tab, or tap Shift and type pinyin" data-zh-label="试打区：直接打英文按 Tab，或按一下 Shift 打拼音">
+  <p id="tell"></p>
+  <p id="line" lang="en"><span id="done">See you </span><span id="word">tom</span><i></i></p>
+  <div class="bar" id="bar" lang="zh-CN" hidden></div>
+  <span class="plate" id="plate" lang="en"><span><span>tom</span>orrow</span><b>Tab</b></span>
+</div>
+<div class="board"><div class="keys" id="keys" aria-hidden="true"></div></div>
+</main>
+
+<section class="band" id="chinese">
+  <h2 data-zh="拼音打多少都行">Spell out as much as you like</h2>
+  <p class="lead" data-zh="全拼、半全半缩、只打首字母，不用先选模式。英文单词也能直接夹在里面，比如 zai github shang。">All of the pinyin, some of it, or first letters only, with no mode to choose. English words can sit in the same line, as in “zai github shang”.</p>
+  <div class="ways">
+    <ul id="ways" lang="en"></ul>
+    <div><p class="big" lang="zh-CN">下午开会</p><p class="small en">Meeting this afternoon</p></div>
+  </div>
+  <div class="same">
+    <h2 data-zh="键一样，字不一样">Same keys, different words</h2>
+    <p class="lead" data-zh="一个 7600 万参数的中文模型在本机读你前面打的字，再决定哪个词排第一。">A Chinese language model with 76 million parameters runs on your PC. It reads what you have just written and decides which word comes first.</p>
+    <p lang="zh-CN">夏天我们一起去<ruby>游泳<rt>you yong</rt></ruby><small class="en" lang="en">Let’s go swimming this summer</small></p>
+    <p lang="zh-CN">这个办法很<ruby>有用<rt>you yong</rt></ruby><small class="en" lang="en">This method is really useful</small></p>
+  </div>
+</section>
+
+<section class="band night" id="accuracy">
+  <h2 data-zh="第一个候选就对的比例">How often the first choice is right</h2>
+  <ul class="score">
+    <li class="top"><span data-zh="一个词，全拼">One word, spelled out</span><b style="width:94%">94.0%</b></li>
+    <li><span data-zh="一个词，混着首字母">One word, with initials</span><b style="width:86.1%">86.1%</b></li>
+    <li><span data-zh="整句，全拼">A whole sentence, spelled out</span><b style="width:85.1%">85.1%</b></li>
+    <li><span data-zh="整句，混着首字母">A whole sentence, with initials</span><b style="width:56.8%">56.8%</b></li>
   </ul>
+  <p class="small" style="margin-top:32px" data-zh="2026 年 12 月 28 日用 0.1.0 测得：Tatoeba 里的 4543 个词和 797 个短句，调参时没有用到。测的是刚装好、还没学过你习惯的样子。">Measured with 0.1.0 on 28 December 2026: 4,543 words and 797 short sentences from Tatoeba, none used for tuning, before it has learned anything from you.</p>
 </section>
 
-<section id="context">
-  <span class="key" aria-hidden="true" data-zh="空格">Space</span>
-  <h2 data-zh="第一个，往往就是对的">The first word is usually the right one</h2>
-  <p class="lead" data-zh="一个 25 MB 的小模型在本机读你刚打完的几个字。拼音一样，句子不同，首选也不同。">A 25 MB model on your PC reads what you just wrote. Same pinyin, different sentence, different first word.</p>
-  <div class="pair">
-    <div class="t"><p lang="zh-CN">夏天我们一起去<u>you yong</u></p><span class="bar" lang="zh-CN"><span class="on"><small>1</small>游泳</span><span><small>2</small>有用</span><span><small>3</small>又用</span></span><p class="dim en">Let’s go swimming this summer</p></div>
-    <div class="t"><p lang="zh-CN">这个办法很<u>you yong</u></p><span class="bar" lang="zh-CN"><span class="on"><small>1</small>有用</span><span><small>2</small>游泳</span><span><small>3</small>又用</span></span><p class="dim en">This method is really useful</p></div>
-  </div>
-  <table class="score">
-    <thead><tr><th scope="col" data-zh="首选正确率">First candidate is right</th><th scope="col" data-zh="全拼">Full pinyin</th><th scope="col" data-zh="混着首字母">With initials</th></tr></thead>
-    <tbody>
-      <tr><th scope="row" data-zh="一个词一个词地打">Word by word</th><td>93.4<small>%</small></td><td>83.4<small>%</small></td></tr>
-      <tr><th scope="row" data-zh="整句一口气打完">A whole sentence at once</th><td>73.9<small>%</small></td><td>44.9<small>%</small></td></tr>
-    </tbody>
-  </table>
-  <p class="small" data-zh="用 Tatoeba 例句里的 4543 个词和 797 个短句测得，调参时没有用到这些句子。">Measured on 4,543 words and 797 short sentences from Tatoeba, none of them used for tuning.</p>
-</section>
+<div class="two">
+  <section id="translate">
+    <h2 data-zh="打中文，发英文">Write Chinese, send English</h2>
+    <p class="lead" data-zh="打完一行按 Tab，这一行就换成英文并发送，不用离开聊天框。">Finish the line and press Tab. It turns into English and goes out, without leaving the chat box.</p>
+    <div class="talk"><p class="from" lang="zh-CN">这个办法很有用，我们周五再聊。</p><kbd>Tab</kbd><p lang="en">This approach is really useful—let’s talk again on Friday.</p></div>
+    <p class="small" data-zh="要先填一个你自己的接口，兼容 OpenAI 的都行。终端里、或者消息有好几行时，不会替你按回车。">Needs a service of your own: any OpenAI-compatible address and key. It never presses Enter for you in a terminal, or in a message of several lines.</p>
+  </section>
+  <section id="voice">
+    <h2 data-zh="边说边出字">Say it, and it’s written</h2>
+    <p class="lead" data-zh="按住一个你自己选的键说话，松开就停。也可以点一下一直说，再点一下结束。">Hold a key of your choice while you talk, or tap it to start and again to stop. The words appear where you are typing, in any program.</p>
+    <div class="talk"><p lang="zh-CN">明天下午三点见，记得带上电脑</p><svg class="ink" id="ink" viewBox="0 0 54 24" aria-hidden="true"><defs><linearGradient id="fade"><stop offset="0" stop-color="currentColor" stop-opacity="0"/><stop offset=".5" stop-color="currentColor" stop-opacity=".85"/><stop offset=".85" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path fill="url(#fade)"/></svg></div>
+    <ul class="ends">
+      <li><kbd data-zh="回车">Enter</kbd><span data-zh="写完就发送">finish and send</span></li>
+      <li><kbd>Tab</kbd><span data-zh="译成英文">finish in English</span></li>
+      <li><kbd>Esc</kbd><span data-zh="撤回刚说的">take it back</span></li>
+    </ul>
+    <p class="small" data-zh="要先填语音识别服务：OpenRouter（有免费模型），或任何兼容 OpenAI 的接口。">Needs a speech service: OpenRouter, which has free models, or any OpenAI-compatible one.</p>
+  </section>
+</div>
 
-<section id="translate">
-  <span class="key" aria-hidden="true">Tab</span>
-  <h2 data-zh="打中文，发英文">Write Chinese, send English</h2>
-  <p class="lead" data-zh="打完按 Tab，这一行就换成英文并发送，不用离开聊天框。">Press Tab after a line and it goes out in English, without leaving the chat box.</p>
-  <div class="pair">
-    <div class="t wide"><p class="from" lang="zh-CN">这个办法很有用，我们周五再聊。</p><p class="to"><span class="cap">Tab</span><span lang="en">This approach is really useful—let’s talk again on Friday.</span></p></div>
-  </div>
-</section>
-
-<section id="voice">
-  <span class="key" aria-hidden="true" data-zh="你选的键">Your key</span>
-  <h2 data-zh="边说边出字">Say it, and it’s written</h2>
-  <p class="lead" data-zh="按住一个你自己选的键说话，或者点一下开始、再点一下结束。字直接出现在光标处，在哪个程序里都一样。">Hold a key of your choice and talk, or tap it to start and again to stop. Words appear at the caret, in whatever program you are using.</p>
-  <div class="pair">
-    <div class="t wide"><p class="to say2"><span lang="zh-CN">明天下午三点见，记得带上电脑</span><svg class="ink" id="ink" viewBox="0 0 54 24" aria-hidden="true"><defs><linearGradient id="fade"><stop offset="0" stop-color="currentColor" stop-opacity="0"/><stop offset=".5" stop-color="currentColor" stop-opacity=".85"/><stop offset=".85" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path fill="url(#fade)"/></svg></p></div>
-  </div>
-  <ul class="ends">
-    <li><span class="cap" data-zh="回车">Enter</span><span class="dim" data-zh="写完就发送">finish and send</span></li>
-    <li><span class="cap">Tab</span><span class="dim" data-zh="译成英文">finish in English</span></li>
-    <li><span class="cap">Esc</span><span class="dim" data-zh="撤回刚说的">take it back</span></li>
-  </ul>
-</section>
-
-<section id="privacy">
+<section class="band" id="privacy">
   <h2 data-zh="什么会离开这台电脑">What leaves your PC</h2>
-  <p class="lead" data-zh="打字什么都不会。翻译和语音只连你自己填的接口，不填就不联网。">Typing: nothing. Translation and voice only talk to a service you set up yourself, and stay off until you do.</p>
-  <dl class="rows duo">
-    <div><dt data-zh="打字、选词、猜词">Typing and suggestions</dt><dd class="dim" data-zh="不发送。选过的词记在本机，刚打的上文最多 64 个字，只在内存里。">Nothing. Words you pick are kept on this PC; the last 64 characters are held in memory only.</dd></div>
-    <div><dt data-zh="Tab 翻译">Translating with Tab</dt><dd class="dim" data-zh="你要翻译的那一行，发给你填的 OpenAI 兼容接口。">The line you translate, to the OpenAI-compatible service you chose.</dd></div>
-    <div><dt data-zh="语音">Voice</dt><dd class="dim" data-zh="你说话时的录音，发给你填的接口。macime 自己不存。">The recording while you speak, to the speech service you chose. macime does not save it.</dd></div>
-    <div><dt data-zh="密码框">Password boxes</dt><dd class="dim" data-zh="拼音不接管按键，也不记录。">Nothing. Pinyin input steps aside and records nothing.</dd></div>
+  <dl class="leaves">
+    <div><dt data-zh="打字、选词、补全">Typing and suggestions</dt><dd><b data-zh="什么都不会">Nothing</b></dd><dd data-zh="选过的词记在本机。刚打的上文只放在内存里，不写进文件。密码框里不接管按键。">Words you pick are remembered on this PC. The text before the caret stays in memory and is never written down. In password boxes it steps aside.</dd></div>
+    <div><dt data-zh="按 Tab 翻译">Translating with Tab</dt><dd data-zh="那一行字">That one line</dd><dd data-zh="发到你自己填的接口。没填就不会发。">Goes to the service you set up. Without one, nothing is sent.</dd></div>
+    <div><dt data-zh="说话">Speaking</dt><dd data-zh="你说话时的录音">The recording</dd><dd data-zh="发到你自己填的服务。macime 不把录音存盘。">Goes to the speech service you set up. macime does not save it to disk.</dd></div>
+    <div><dt data-zh="检查更新">Looking for updates</dt><dd data-zh="一次普通的网络请求">A plain web request</dd><dd data-zh="每天问一次 GitHub 有哪些版本，不带任何打字内容，可以关掉。">Once a day it asks GitHub which versions exist. Nothing you typed is included, and you can turn it off.</dd></div>
   </dl>
 </section>
 
-<section id="install">
-  <h2 data-zh="三步装好">Three steps to install</h2>
-  <p class="lead" data-zh="还没有公开的安装包，眼下要在项目文件夹里自己编译。第一次安装会弹出一次管理员确认。">There is no public installer yet, so for now you build it in the project folder. Windows asks for administrator rights the first time.</p>
+<section class="band" id="install">
+  <h2 data-zh="装上就能打">Install it and start typing</h2>
+  <a class="go" href="https://github.com/WENGENG-boop/macime/releases/latest" data-zh="从 GitHub 下载">Download from GitHub</a>
+  <p class="small" data-zh="433 MB，装好约 580 MB。设置窗口是中文的。">433 MB, about 580 MB once installed. The settings window is in Chinese.</p>
   <ol class="steps">
-    <li><h3 data-zh="编译">Build</h3><div class="code"><code>cargo build --release</code><button type="button" data-zh="复制">Copy</button></div></li>
-    <li><h3 data-zh="运行安装脚本">Run the install script</h3><div class="code"><code>powershell -ExecutionPolicy Bypass -File tools\install.ps1</code><button type="button" data-zh="复制">Copy</button></div></li>
-    <li><h3 data-zh="按 Win + 空格，选“macime 拼音”">Press Win + Space and pick “macime 拼音”</h3></li>
+    <li><h3 data-zh="运行安装包">Run the installer</h3><p data-zh="它还没有代码签名，Windows 可能会拦一下：点“更多信息”，再点“仍要运行”。">It is not code-signed yet, so Windows may stop it. Choose “More info”, then “Run anyway”.</p></li>
+    <li><h3 data-zh="按 Win + 空格">Press Win + Space</h3><p data-zh="选“macime 拼音”。之后会带你试打一分钟。">Pick “macime 拼音”. A one-minute guide lets you try it.</p></li>
+    <li><h3 data-zh="以后在设置里更新">Update from its settings</h3><p data-zh="“更新”那一页列出每个版本的变化，点一下就装。词库没变时只下载约 5 MB。">The update page lists what changed in every version and installs with one click. If the dictionaries are the same, that is about 5 MB.</p></li>
   </ol>
   <div class="qs">
     <details><summary data-zh="哪些程序里能用？">Which programs does it work in?</summary><p data-zh="64 位的桌面程序和应用商店里的应用。32 位的老程序还不行。">64-bit desktop programs and Store apps. Old 32-bit programs are not supported yet.</p></details>
-    <details><summary data-zh="网页上的试打和装好以后一样吗？">Is the demo on this page the real thing?</summary><p data-zh="不完全一样。网页只带了中英文各一小份词表，没有装好以后用的神经网络模型，所以装好以后更准。">Not quite. The page carries a small word list for each language and none of the neural models, so the installed version is more accurate.</p></details>
-    <details><summary data-zh="怎么卸载？">How do I uninstall it?</summary><p data-zh="运行 tools 文件夹里的 uninstall.ps1。用户词典和设置会留在 data\user 里，不想要就自己删掉。">Run uninstall.ps1 in the tools folder. Your dictionary and settings stay in data\user; delete them if you don’t want them.</p></details>
+    <details><summary data-zh="这一页上的试打和装好以后一样吗？">Is the keyboard on this page the real thing?</summary><p data-zh="不完全一样。网页只带了中英文各一小份词表，没有装好以后用的语言模型，所以装好以后更准。">Not quite. The page carries a small word list for each language and none of the language models, so the installed version is more accurate.</p></details>
+    <details><summary data-zh="怎么卸载？">How do I uninstall it?</summary><p data-zh="在 Windows 设置的“已安装的应用”里卸载 macime。它会问要不要连用户词典、设置和密钥一起删。">Remove macime under Installed apps in Windows Settings. It asks whether to delete your dictionary, settings and keys as well.</p></details>
   </div>
 </section>
-</main>
 
-<footer data-zh='用到了 <a href="https://github.com/rime/librime">librime</a>、<a href="https://github.com/iDvel/rime-ice">雾凇拼音</a>词库（GPL-3.0，本页的小词库也摘自那里）、<a href="https://tatoeba.org">Tatoeba</a> 例句（CC BY 2.0，本页的英文词频出自那里）、LCCC 对话语料和 Host Grotesk 字体（OFL）。'>Built with <a href="https://github.com/rime/librime">librime</a>, the <a href="https://github.com/iDvel/rime-ice">rime-ice</a> dictionary (GPL-3.0), sentences from <a href="https://tatoeba.org">Tatoeba</a> (CC BY 2.0), the LCCC dialogue corpus and the Host Grotesk typeface (OFL). This page’s small word lists come from the second and third.</footer>
+<footer>
+  <p data-zh='<a href="https://github.com/WENGENG-boop/macime">GitHub 上的源码</a>'><a href="https://github.com/WENGENG-boop/macime">Source on GitHub</a></p>
+  <p data-zh='用到了 <a href="https://github.com/rime/librime">librime</a>（BSD-3）、<a href="https://github.com/iDvel/rime-ice">雾凇拼音</a>词库（GPL-3.0，本页的小词库也摘自那里）、<a href="https://github.com/amzxyz/RIME-LMDG">万象语言模型</a>（CC BY 4.0）、<a href="https://huggingface.co/tsubaki39/Evil-1">Evil-1</a>（CC BY-SA 4.0）、<a href="https://tatoeba.org">Tatoeba</a> 例句（CC BY 2.0，本页的英文词频出自那里）和 Host Grotesk 字体（OFL）。'>Built with <a href="https://github.com/rime/librime">librime</a> (BSD-3), the <a href="https://github.com/iDvel/rime-ice">rime-ice</a> dictionary (GPL-3.0, also behind this page’s small Chinese word list), the <a href="https://github.com/amzxyz/RIME-LMDG">Wanxiang grammar model</a> (CC BY 4.0), <a href="https://huggingface.co/tsubaki39/Evil-1">Evil-1</a> (CC BY-SA 4.0), sentences from <a href="https://tatoeba.org">Tatoeba</a> (CC BY 2.0, also behind this page’s English word counts) and the Host Grotesk typeface (OFL).</p>
+</footer>
 
 <script src="words-en.js"></script>
 <script src="words.js"></script>

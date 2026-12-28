@@ -36,7 +36,7 @@ MinVersion=10.0.17763
 ; Our DLL is in every program that takes text: none of them has to close for this.
 CloseApplications=no
 RestartIfNeededByRun=no
-; 380 MB in half a minute; with max it is 368 MB in more than three.
+; 433 MB in half a minute; max takes many times as long and saves only a few percent.
 Compression=lzma2/fast
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=8

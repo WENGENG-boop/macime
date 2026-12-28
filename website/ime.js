@@ -1,4 +1,4 @@
-// The page's own small pinyin editor, the sidebar and the two languages.
+// The page's own small typing engines, the keyboard on the first screen, and the two languages.
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -43,17 +43,15 @@ function readings(input, i) {
 
 function convert(input) {
   const n = input.length, best = Array(n + 1).fill(null);
-  best[0] = { cost: 0, text: '', parts: [], way: [] };
+  best[0] = { cost: 0, text: '', parts: [] };
   let first = [];
-  const from = [];
   for (let i = 0; i < n; i++) {
     if (!best[i]) continue;
     const all = readings(input, i);
     if (!i) first = all;
-    from[i] = all;
     for (const r of all) {
       const cost = best[i].cost + r.cost;
-      if (!best[r.end] || cost < best[r.end].cost) best[r.end] = { cost, text: best[i].text + r.word, parts: [...best[i].parts, ...r.parts], way: [...best[i].way, { i, end: r.end, word: r.word }] };
+      if (!best[r.end] || cost < best[r.end].cost) best[r.end] = { cost, text: best[i].text + r.word, parts: [...best[i].parts, ...r.parts] };
     }
   }
   const whole = first.filter(r => r.end === n), some = first.filter(r => r.end < n);
@@ -63,154 +61,8 @@ function convert(input) {
   const seen = new Set(), list = [];
   for (const r of [...whole, ...some]) if (!seen.has(r.word) && list.length < 60) { seen.add(r.word); list.push({ text: r.word, end: r.end }); }
   if (!list.length) list.push({ text: input, end: n });
-  return { list, show: best[n] ? best[n].parts.join(' ') : input, way: best[n]?.way ?? [], others: () => others(from, best, n) };
+  return { list, show: best[n] ? best[n].parts.join(' ') : input };
 }
-
-// The other words on good ways through all the keys, best first.
-function others(from, best, n) {
-  const rest = Array(n + 1).fill(Infinity), found = new Map();
-  rest[n] = 0;
-  for (let i = n - 1; i >= 0; i--) for (const r of from[i] ?? []) rest[i] = Math.min(rest[i], r.cost + rest[r.end]);
-  for (let i = 0; i < n; i++) for (const r of from[i] ?? []) {
-    const cost = best[i].cost + r.cost + rest[r.end], id = `${i} ${r.end} ${r.word}`;
-    if (cost < (found.get(id)?.cost ?? Infinity)) found.set(id, { i, end: r.end, word: r.word, cost });
-  }
-  return [...found.values()].sort((a, b) => a.cost - b.cost).slice(0, 60);
-}
-
-/* ---------- the line at the top: plays by itself until someone types ---------- */
-
-const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
-const box = $('try'), bar = $('bar');
-// [text before it, keys, candidates as the engine lists them]
-const SHOW = [
-  ['', 'jintianwanshangchishenme', 'jin tian wan shang chi shen me', '今天晚上吃什么 今天晚上 今天玩 今天 金田'],
-  ['夏天我们一起去', 'youyong', 'you yong', '游泳 有用 又用 游勇 有'],
-  ['', 'zhoumqubj', 'zhou m qu b j', '周末去北京 周末去 周末 周密 皱眉'],
-  ['这个办法很', 'youyong', 'you yong', '有用 游泳 又用 游勇 有'],
-  ['代码放', 'zaigithubshang', 'zai github shang', '在GitHub上 在高 在给 在跟 在干'],
-];
-// The samples shown on the page give the engine's own list here too.
-const KNOWN = [...SHOW, ['', 'mingtianjian', 'ming tian jian', '明天见 明天 命题 明体 明'], ['', 'mtj', 'm t j', '明天见 每天就 没听见 每天见 没条件']];
-const SAY = {
-  en: { entry: 'Click and type English. Each key narrows the guess, and Tab takes the blue one.', entouch: 'Each key narrows the guess, and Tab takes the blue one.', enlive: 'Tab takes the guess. Enter starts a new line.', count: (k, n) => `${k} keys for ${n} characters`, try: 'Click and type pinyin. Each column is a key, blue is the reading it takes.', touch: 'Each column is a key, blue is the reading it takes.', live: 'Space takes the first word, numbers take the others.', foreign: 'Your own input method is on. Switch it to English first.', copied: 'Copied', selected: 'Selected', copy: 'Copy' },
-  zh: { entry: '点一下，直接打英文试试。每打一个键，猜测就收窄一点，按 Tab 用蓝色那个。', entouch: '每打一个键，猜测就收窄一点，按 Tab 用蓝色那个。', enlive: '按 Tab 用它猜的词，回车换新的一行。', count: (k, n) => `${n} 个字符，按了 ${k} 下`, try: '点一下，直接打拼音试试。每一列是一个按键，蓝色是选中的读法。', touch: '每一列是一个按键，蓝色是选中的读法。', live: '空格选第一个，数字键选别的。', foreign: '系统输入法开着，先切到英文再打。', copied: '已复制', selected: '已选中', copy: '复制' },
-};
-let lang = 'en';
-let text = SHOW[0][0], typed = SHOW[0][1], given = SHOW[0], hi = 0, from = 0, shown = 0, live = false, quote = {}, hint = '';
-
-const now = () => {
-  if (!typed) return null;
-  const s = given || KNOWN.find(k => k[1] === typed && (k[1] !== 'youyong' || text.endsWith(k[0])));
-  if (!s) return convert(typed);
-  const full = s[3].split(' ')[0].length;
-  return { show: s[2], list: s[3].split(' ').filter(t => given || t.length === full).map(t => ({ text: t, end: typed.length })) };
-};
-function draw() {
-  const c = now();
-  $('text').textContent = text;
-  $('typed').textContent = c ? c.show : '';
-  bar.hidden = !c;
-  $('hint').textContent = SAY[lang][hint || (live ? 'live' : matchMedia('(hover:hover)').matches ? 'try' : 'touch')];
-  keys(c);
-  if (!c) return;
-  const items = c.list.slice(from, from + 9), room = box.clientWidth - 32;
-  const put = () => bar.innerHTML = items.map((t, i) => `<button type="button" tabindex="-1" data-i="${from + i}"${from + i === hi ? ' class="on"' : ''}><small>${i + 1}</small>${esc(t.text)}</button>`).join('');
-  bar.style.left = 0; put();
-  while (items.length > 1 && bar.offsetWidth > room) { items.pop(); bar.lastElementChild.remove(); }
-  shown = items.length;
-  if (hi >= from + shown) { hi = from + shown - 1; put(); }
-  const x = $('typed').getClientRects()[0].left - box.getBoundingClientRect().left - 12;
-  bar.style.left = Math.max(16, Math.min(x, box.clientWidth - 16 - bar.offsetWidth)) + 'px';
-}
-// Under the line: the keys, the words taken (blue), and what else they could have been.
-function keys(c) {
-  const at = $('keys');
-  at.classList.toggle('old', !c);
-  if (!c) { if (live && !text) at.innerHTML = ''; return; }
-  const n = typed.length, w = at.clientWidth, cell = Math.min(44, Math.floor(w / Math.max(16, n + 1)));
-  box.style.setProperty('--c', cell + 'px');
-  const own = convert(typed), top = c.list[0].text;
-  let way = own.way;
-  if (c.list[0].end === n && way.map(s => s.word).join('') !== top) way = [{ i: 0, end: n, word: top }];
-  const rows = [[], [], []], shown = [];
-  for (const s of own.others()) {
-    if (way.some(x => x.i === s.i && x.end === s.end && x.word === s.word)) continue;
-    const row = rows.findIndex(r => r.every(x => x.end <= s.i || x.i >= s.end));
-    if (row >= 0) { rows[row].push(s); shown.push([s, row + 1]); }
-  }
-  const put = (s, row, on) => `<span${on ? ' class="on"' : ''} style="left:${s.i * cell + 2}px;width:${(s.end - s.i) * cell - 3}px;top:${32 + row * 37}px">${esc(s.word)}</span>`;
-  at.innerHTML = [...typed].map((k, i) => `<b style="left:${i * cell}px">${esc(k)}</b>`).join('') + way.map(s => put(s, 0, true)).join('') + shown.map(([s, r]) => put(s, r)).join('');
-}
-function choose(at) {
-  const c = now()?.list[at];
-  if (!c) return;
-  text += c.text; typed = typed.slice(c.end).replace(/^'/, ''); given = null; hi = from = 0;
-}
-
-const MARKS = { ',': '，', '.': '。', '<': '《', '>': '》', '?': '？', ';': '；', ':': '：', '\\': '、', '!': '！', '$': '¥', '(': '（', ')': '）', '[': '【', ']': '】' };
-const PAIRS = { "'": '‘’', '"': '“”' };
-const mark = c => PAIRS[c] ? PAIRS[c][(quote[c] = !quote[c]) ? 0 : 1] : MARKS[c] ?? c;
-// Returns true when the key was ours.
-function press(key) {
-  if (/^[a-z]$/.test(key)) { if (typed.length < 30) typed += key; hi = from = 0; return true; }
-  if (typed) {
-    const end = now().list.length;
-    if (key === ' ') choose(hi);
-    else if (/^[1-9]$/.test(key)) { if (+key <= shown) choose(from + +key - 1); }
-    else if (key === 'ArrowRight') { if (hi + 1 < end) { hi++; if (hi >= from + shown) from = hi; } }
-    else if (key === 'ArrowLeft') { if (hi) { hi--; if (hi < from) from = Math.max(0, hi - 4); } }
-    else if (key === 'Backspace') { typed = typed.slice(0, -1); hi = from = 0; }
-    else if (key === 'Enter') { text += typed; typed = ''; }
-    else if (key === 'Escape') typed = '';
-    else if (key === "'") typed += key;
-    else if (/^[!-~]$/.test(key)) { while (typed) choose(hi); text += mark(key); }
-    else return false;
-    return true;
-  }
-  if (key === 'Backspace') { text = [...text].slice(0, -1).join(''); return true; }
-  if (/^[ -~]$/.test(key)) { text += mark(key); return true; }
-  return false;
-}
-const LONGEST = 40;
-function takeOver() {
-  if (live) return;
-  live = true; clearTimeout(timer);
-  text = typed = ''; given = null; hi = from = 0; draw();
-}
-box.addEventListener('pointerdown', e => { if (!e.target.closest('button') && matchMedia('(hover:hover)').matches) takeOver(); });
-box.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab') return;
-  if (e.isComposing || e.keyCode === 229) { hint = 'foreign'; draw(); return; }
-  if (e.key.length > 1 && !live) return;
-  takeOver();
-  if (press(e.key)) { hint = ''; text = [...text].slice(-LONGEST).join(''); e.preventDefault(); click(e.key); draw(); }
-});
-bar.onclick = e => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  const wasLive = live;
-  clearTimeout(timer); choose(+b.dataset.i); click(' '); draw();
-  if (wasLive) box.focus({ preventScroll: true }); else timer = setTimeout(next, 1600);
-};
-
-let timer, at = 0;
-const after = (ms, go) => { timer = setTimeout(go, ms); };
-const seen = e => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
-function next() {
-  if (!seen(box)) return after(500, next);
-  at = (at + 1) % SHOW.length;
-  const s = SHOW[at];
-  text = s[0]; typed = ''; given = null; hi = from = 0; draw();
-  let n = 0;
-  after(700, function step() {
-    typed = s[1].slice(0, ++n);
-    given = n === s[1].length ? s : null;
-    draw();
-    n < s[1].length ? after(110 + (n * 37) % 70, step) : after(1500, () => { choose(0); draw(); after(1700, next); });
-  });
-}
-if (!still) after(1800, function first() { if (!seen(box)) return after(500, first); choose(0); draw(); after(1700, next); });
 
 /* ---------- English: word counts after the last one or two words ---------- */
 
@@ -245,154 +97,220 @@ function guesses(typedEn) {
   return { prefix, before, top, best: best && best.share >= .2 && best.word.length >= prefix.length + 2 ? best.word : null };
 }
 
-const LINES = ['See you tomorrow morning', 'Thank you very much for your help', 'Do you have any questions about the meeting', 'I am looking forward to seeing you again'];
-const pad = $('en'), plate = $('plate'), LONG = 64;
-let typedEn = 'See you tom', keyed = 11, made = 11, enlive = false, enhint = '';
-function drawEn() {
-  const g = guesses(typedEn);
-  $('endone').textContent = g ? g.before : typedEn;
-  $('enword').textContent = g ? g.prefix : '';
-  $('count').textContent = made ? SAY[lang].count(keyed, made) : '';
-  $('enhint').textContent = SAY[lang][enhint || (enlive ? 'enlive' : matchMedia('(hover:hover)').matches ? 'entry' : 'entouch')];
+/* ---------- the keyboard ---------- */
+
+// [what it is, width, legend, what it does here]
+const ROWS = [
+  ['`|1|`|', ...'1234567890-='.split('').map(k => `${k}|1|${k}|`), 'Backspace|2|⌫|'],
+  ['Tab|1.5|Tab|tab', ...'qwertyuiop[]'.split('').map(k => `${k}|1|${k.toUpperCase()}|`), '\\|1.5|\\|'],
+  ['Caps|1.75|Caps|', ...'asdfghjkl;\''.split('').map(k => `${k}|1|${k.toUpperCase()}|`), 'Enter|2.25|Enter|'],
+  ['Shift|2.25|Shift|shift', ...'zxcvbnm,./'.split('').map(k => `${k}|1|${k.toUpperCase()}|`), 'Shift|2.75|Shift|'],
+  ['Ctrl|1.25|Ctrl|', 'Win|1.25|Win|', 'Alt|1.25|Alt|talk', ' |6.25||space', 'Alt2|1.25|Alt|', 'Fn|1.25|Fn|', 'Menu|1.25|Menu|', 'Ctrl|1.25|Ctrl|'],
+];
+const DOES = { en: { tab: 'finish it', shift: 'English / 中文', space: 'take the first word', talk: 'speak' }, zh: { tab: '补全', shift: '中 / 英', space: '选第一个', talk: '说话' } };
+$('keys').innerHTML = ROWS.map(r => `<div>${r.map(k => {
+  const [id, w, legend, does] = k.split('|');
+  return `<span data-k="${esc(id)}" style="flex-grow:${w}"${does || id === '`' ? ' class="named"' : ''}>${esc(legend)}${does ? `<small data-does="${does}"></small>` : ''}</span>`;
+}).join('')}</div>`).join('');
+const keyOf = k => [...document.querySelectorAll('.keys span')].find(e => e.dataset.k === (k.length === 1 ? k.toLowerCase() : k));
+const down = (k, on = true) => keyOf(k)?.classList.toggle('down', on);
+const tap = k => { down(k); setTimeout(() => down(k, false), 130); };
+
+/* ---------- the line above it: plays by itself until someone types ---------- */
+
+const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const stage = $('stage'), bar = $('bar'), plate = $('plate');
+const LINES = ['See you tomorrow morning', 'Thank you very much for your help', 'I am looking forward to seeing you again'];
+// [text before it, keys, how they are read, candidates]: what the installed engine lists, 2026-12-28.
+const SHOW = [
+  ['', 'jtwsqkdy', 'j t w s q k d y', '今天晚上去看电影 今天我是去看电影 今天晚上去看第一 今天晚上请看电影 今天晚上'],
+  ['夏天我们一起去', 'youyong', 'you yong', '游泳 有用 游勇 又用 尤勇 有 又 由 友'],
+  ['代码放', 'zaigithubshang', 'zai github shang', '在GitHub上 在高 在跟 在给 在干 在岗 在搞 在馆 再过'],
+  ['', 'jintianwanshangchishenme', 'jin tian wan shang chi shen me', '今天晚上吃什么 今天晚上吃甚么 今天晚上持什么 近天晚上吃什么 今天晚上'],
+];
+// The same for the other samples on the page, so that typing them here gives what the page says.
+const KNOWN = [...SHOW, ['这个办法很', 'youyong', 'you yong', '有用 游泳 又用 游勇 尤勇 有 又 由 友'],
+  ['', 'xiawukaihui', 'xia wu kai hui', '下午开会 下午 下无 下雾 狎侮'], ['', 'xiawkaih', 'xia w kai h', '下午开会 下午开户 下午开黑 下午开花 西安万科'], ['', 'xwkh', 'x w k h', '下午开会 询问客户 新闻客户 小微客户 新闻客户端']];
+const SENT = ['这个办法很有用，我们周五再聊。', 'This approach is really useful—let’s talk again on Friday.'];
+const SAID = ['明天', '明天下午', '明天下午三点见', '明天下午三点见，记得', '明天下午三点见，记得带上电脑'];
+const SAY = {
+  en: { idle: 'Click here and type', en: 'Tab takes the guess, Shift switches to Chinese', zh: 'Space takes the first word, Shift switches to English', send: 'Tab sends it to the service you set up', talk: 'Held down while speaking', busy: 'Translating…', set: 'After installing, Tab translates this with your own service', foreign: 'Your own input method is on. Switch it to English first.' },
+  zh: { idle: '点一下，直接打字试试', en: '按 Tab 用它猜的词，按 Shift 打中文', zh: '空格选第一个，按 Shift 打英文', send: '按 Tab，发到你自己填的接口', talk: '按住说话', busy: '正在翻译…', set: '装好以后，按 Tab 会用你自己的接口翻译这一行', foreign: '系统输入法开着，先切到英文再打。' },
+};
+let lang = 'en', mode = 'en', live = false, tell = '';
+let typed = 'See you tom', done = '', word = '', given = null, hi = 0, from = 0, shown = 0;
+const quote = {};
+
+const now = () => {
+  if (!word) return null;
+  const s = given || KNOWN.find(k => k[1] === word && done.endsWith(k[0]));
+  return s ? { show: s[2], list: s[3].split(' ').map(t => ({ text: t, end: word.length })) } : convert(word);
+};
+// Under the start of the word being typed, inside the stage.
+function put(box) {
+  const r = stage.getBoundingClientRect(), w = $('word').getClientRects(), c = document.querySelector('#line i').getBoundingClientRect();
+  const at = w.length && $('word').textContent ? w[w.length - 1] : c, side = parseFloat(getComputedStyle(stage).paddingLeft);
+  box.style.left = Math.max(side, Math.min(at.left - r.left - 14, r.width - side - box.offsetWidth)) + 'px';
+  box.style.top = at.bottom - r.top + 10 + 'px';
+}
+function draw() {
+  const en = mode === 'en', g = en ? guesses(typed) : null, c = en ? null : now();
+  $('line').lang = en || done === SENT[1] ? 'en' : 'zh-CN';
+  $('done').textContent = en ? g ? g.before : typed : done;
+  $('word').textContent = en ? g ? g.prefix : '' : c ? c.show : '';
+  $('word').classList.toggle('py', !en);
+  $('tell').textContent = SAY[lang][tell || (live ? mode : 'idle')];
   plate.hidden = !g?.best;
-  $('guess').classList.toggle('old', !g);
-  if (!g) { if (enlive && !typedEn) $('guess').innerHTML = ''; return g; }
-  const parts = w => `<span class="dim">${esc(w.slice(0, g.prefix.length))}</span>${esc(w.slice(g.prefix.length))}`;
-  $('guess').innerHTML = g.top.map((t, i) => {
-    const pc = Math.round(t.share * 100);
-    return `<p class="${!i && g.best ? 'on' : ''}${pc > 85 ? ' in' : ''}"><span>${parts(t.word)}</span><b style="width:${Math.max(.4, t.share * 100)}%"><small>${pc < 1 ? '&lt;1' : pc > 99 ? '&gt;99' : pc}%</small></b></p>`;
-  }).join('');
-  if (g.best) {
-    plate.firstElementChild.innerHTML = parts(g.best);
-    const caret = pad.querySelector('.say i').getBoundingClientRect(), word = $('enword').getClientRects(), left = pad.getBoundingClientRect().left;
-    const x = (g.prefix && word.length ? word[word.length - 1].left : caret.left) - left - 11;
-    plate.style.left = Math.max(12, Math.min(x, pad.clientWidth - 12 - plate.offsetWidth)) + 'px';
-  }
-  return g;
+  if (g?.best) { plate.firstElementChild.innerHTML = `<span>${esc(g.best.slice(0, g.prefix.length))}</span>${esc(g.best.slice(g.prefix.length))}`; put(plate); }
+  bar.hidden = !c;
+  if (!c) return g;
+  const items = c.list.slice(from, from + 9), room = stage.clientWidth - 2 * parseFloat(getComputedStyle(stage).paddingLeft);
+  const show = () => bar.innerHTML = items.map((t, i) => `<button type="button" tabindex="-1" data-i="${from + i}"${from + i === hi ? ' class="on"' : ''}><small>${i + 1}</small>${esc(t.text)}</button>`).join('');
+  bar.style.left = 0; show();
+  while (items.length > 1 && bar.offsetWidth > room) { items.pop(); bar.lastElementChild.remove(); }
+  shown = items.length;
+  if (hi >= from + shown) { hi = from + shown - 1; show(); }
+  put(bar);
 }
-function take(g) { const n = g.best.length - g.prefix.length; typedEn = g.before + g.best; keyed++; made += n; }
-let entimer, turn = 0;
-const later = (ms, go) => { entimer = setTimeout(go, ms); };
-// Types a sentence with whatever this page guesses, and takes the guess whenever it is right.
-function play() {
-  if (!seen(pad)) return later(500, play);
-  const want = LINES[turn % LINES.length], g = drawEn();
-  if (typedEn === want) return later(2600, () => { turn++; typedEn = ''; keyed = made = 0; plate.hidden = true; $('endone').textContent = $('enword').textContent = $('count').textContent = ''; $('guess').classList.add('old'); later(500, play); });
-  const to = g?.best && g.before + g.best;
-  if (to && want.startsWith(to) && !/[A-Za-z']/.test(want[to.length] ?? '')) return later(700, () => { plate.classList.add('hit'); later(260, () => { plate.classList.remove('hit'); take(g); drawEn(); later(420, play); }); });
-  later(150 + (typedEn.length * 37) % 80, () => { typedEn = want.slice(0, typedEn.length + 1); keyed++; made++; play(); });
+function choose(at) {
+  const c = now()?.list[at];
+  if (!c) return;
+  done += c.text; word = word.slice(c.end).replace(/^'/, ''); given = null; hi = from = 0;
 }
-if (!still) later(1500, play);
+const take = g => { typed = g.before + g.best; };
 
-function takeOverEn() {
-  if (enlive) return;
-  enlive = true; clearTimeout(entimer); plate.classList.remove('hit');
-  typedEn = ''; keyed = made = 0; drawEn();
+// Each demo plays under a number; when another starts, the number changes and the old one ends.
+let run = 0, seen = true;
+const STOP = {};
+const wait = async (ms, id) => {
+  do { await new Promise(ok => setTimeout(ok, ms)); if (id !== run) throw STOP; ms = 300; } while (!seen || document.hidden);
+};
+const wipe = () => { typed = done = word = ''; given = null; hi = from = 0; tell = ''; };
+const DEMO = {
+  async en(id, n) {
+    const want = LINES[n % LINES.length];
+    if (n || typed !== 'See you tom') { wipe(); draw(); }
+    await wait(700, id);
+    while (typed !== want) {
+      const g = draw(), to = g?.best && g.before + g.best;
+      if (to && want.startsWith(to) && !/[A-Za-z']/.test(want[to.length] ?? '')) {
+        await wait(750, id); down('Tab'); plate.classList.add('hit'); await wait(260, id); down('Tab', false); plate.classList.remove('hit'); take(g);
+        draw(); await wait(380, id); continue;
+      }
+      await wait(130 + (typed.length * 37) % 70, id);
+      typed = want.slice(0, typed.length + 1); tap(typed.at(-1) === ' ' ? ' ' : typed.at(-1));
+    }
+    draw(); await wait(1700, id);
+  },
+  async zh(id, n) {
+    const s = SHOW[n % SHOW.length];
+    wipe(); done = s[0]; draw(); await wait(500, id);
+    if (!n) { tap('Shift'); await wait(500, id); }
+    for (let i = 1; i <= s[1].length; i++) { word = s[1].slice(0, i); given = i === s[1].length ? s : null; tap(word.at(-1)); draw(); await wait(120 + (i * 37) % 70, id); }
+    await wait(1300, id); tap(' '); choose(0); draw(); await wait(1500, id);
+  },
+  async send(id) {
+    wipe(); done = SENT[0]; draw(); await wait(1500, id);
+    tap('Tab'); tell = 'busy'; draw(); await wait(1000, id);
+    done = SENT[1]; tell = ''; draw(); await wait(300, id); tap('Enter'); await wait(2800, id);
+  },
+  async talk(id) {
+    wipe(); draw(); await wait(500, id);
+    down('Alt'); down('`'); tell = 'talk'; draw(); await wait(700, id);
+    for (const s of SAID) { done = s; draw(); await wait(520, id); }
+    await wait(500, id); lift(); tell = ''; draw(); await wait(2200, id);
+  },
+};
+const lift = () => document.querySelectorAll('.keys .down').forEach(e => e.classList.remove('down'));
+function look(to) {
+  mode = to;
+  for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === to);
 }
-pad.addEventListener('pointerdown', () => { if (matchMedia('(hover:hover)').matches) takeOverEn(); });
-pad.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.isComposing || e.keyCode === 229) { enhint = 'foreign'; drawEn(); return; }
-  const g = enlive && guesses(typedEn);
-  if (e.key === 'Tab') { if (e.shiftKey || !g?.best) return; take(g); }
-  else if (e.key.length === 1) { if (e.key === ' ' && !typedEn) return e.preventDefault(); takeOverEn(); typedEn += e.key; keyed++; made++; }
-  else if (enlive && e.key === 'Backspace') { if (typedEn) { typedEn = typedEn.slice(0, -1); keyed++; made--; } }
-  else if (enlive && e.key === 'Enter') { typedEn = ''; keyed = made = 0; }
-  else return;
-  if (typedEn.length > LONG) typedEn = typedEn.slice(typedEn.indexOf(' ', 12) + 1 || 12);
-  enhint = ''; e.preventDefault(); click(e.key); drawEn();
+async function play(first, only) {
+  const id = ++run, order = Object.keys(DEMO);
+  lift(); plate.classList.remove('hit'); live = false;
+  if (still) { look(first); wipe(); ({ en: () => typed = 'See you tom', zh: () => { [done, word] = SHOW[0]; given = SHOW[0]; }, send: () => done = SENT[1], talk: () => done = SAID.at(-1) })[first](); return draw(); }
+  try {
+    for (let at = order.indexOf(first); ; at = (at + 1) % order.length) {
+      look(order[at]);
+      for (let n = 0; only || n < 2 && (n < 1 || order[at] === 'en' || order[at] === 'zh'); n++) await DEMO[order[at]](id, n);
+    }
+  } catch (e) { if (e !== STOP) throw e; }
+}
+$('modes').onclick = e => { const b = e.target.closest('button'); if (b) play(b.dataset.mode, true); };
+
+/* ---------- someone types, on their keyboard or on ours ---------- */
+
+function takeOver() {
+  if (live) return;
+  run++; lift(); plate.classList.remove('hit');
+  look(mode === 'en' ? 'en' : 'zh'); wipe(); live = true; draw();
+}
+const toggle = () => { const en = mode === 'en', was = en ? typed : done + word; look(en ? 'zh' : 'en'); wipe(); if (en) done = was; else typed = was && was + (/[A-Za-z]$/.test(was) ? ' ' : ''); draw(); };
+const MARKS = { ',': '，', '.': '。', '<': '《', '>': '》', '?': '？', ';': '；', ':': '：', '\\': '、', '!': '！', '$': '¥', '(': '（', ')': '）', '[': '【', ']': '】' };
+const PAIRS = { "'": '‘’', '"': '“”' };
+const mark = c => PAIRS[c] ? PAIRS[c][(quote[c] = !quote[c]) ? 0 : 1] : MARKS[c] ?? c;
+// Returns true when the key was ours.
+function press(key) {
+  tell = '';
+  if (mode === 'en') {
+    const g = guesses(typed);
+    if (key === 'Tab') { if (!g?.best) return false; take(g); }
+    else if (key === 'Backspace') typed = typed.slice(0, -1);
+    else if (key === 'Enter') typed = '';
+    else if (key.length === 1) { if (key !== ' ' || typed) typed += key; }
+    else return false;
+    if (typed.length > 64) typed = typed.slice(typed.indexOf(' ', 12) + 1 || 12);
+    return true;
+  }
+  if (/^[a-z]$/.test(key)) { if (word.length < 30) word += key; hi = from = 0; return true; }
+  if (word) {
+    const end = now().list.length;
+    if (key === ' ') choose(hi);
+    else if (/^[1-9]$/.test(key)) { if (+key <= shown) choose(from + +key - 1); }
+    else if (key === 'ArrowRight') { if (hi + 1 < end) { hi++; if (hi >= from + shown) from = hi; } }
+    else if (key === 'ArrowLeft') { if (hi) { hi--; if (hi < from) from = Math.max(0, hi - 4); } }
+    else if (key === 'Backspace') { word = word.slice(0, -1); hi = from = 0; }
+    else if (key === 'Enter') { done += word; word = ''; }
+    else if (key === 'Escape') word = '';
+    else if (key === "'") word += key;
+    else if (/^[!-~]$/.test(key)) { while (word) choose(hi); done += mark(key); }
+    else return false;
+  }
+  else if (key === 'Tab') { if (!done) return false; if (done === SENT[0]) done = SENT[1]; else tell = 'set'; }
+  else if (key === 'Backspace') done = [...done].slice(0, -1).join('');
+  else if (key === 'Enter') done = '';
+  else if (/^[ -~]$/.test(key)) done += mark(key);
+  else return false;
+  done = [...done].slice(-60).join('');
+  return true;
+}
+let alone = false;
+stage.addEventListener('pointerdown', e => { if (!e.target.closest('button') && matchMedia('(hover:hover)').matches) takeOver(); });
+stage.addEventListener('keydown', e => {
+  alone = e.key === 'Shift';
+  if (e.key === 'Shift') return down('Shift');
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.key === 'Tab' && (e.shiftKey || !live))) return;
+  if (e.isComposing || e.keyCode === 229) { tell = 'foreign'; draw(); return; }
+  if (e.key.length > 1 && !live) return;
+  takeOver();
+  if (press(e.key)) { e.preventDefault(); tap(e.key); draw(); }
 });
-
-/* ---------- sidebar ---------- */
-
-// A pen stroke: at rest it is an arrow beside the current section; when that changes the pen runs on
-// from the old arrow, swings out past the labels and lands as the new one, its tail following.
-const TAIL = 17, RUN = 420;
-const nav = document.querySelector('nav'), here = $('here'), [line, head] = here.querySelectorAll('path');
-const stops = [...nav.querySelectorAll('.index a')].map(a => ({ a, to: document.querySelector(a.getAttribute('href')) }));
-const tip = s => ({ x: s.a.offsetLeft + s.a.offsetWidth + 10, y: s.a.offsetTop + s.a.offsetHeight / 2 + .5 });
-let current = null, frame = 0, pen = null, held = 0;
-function rest() {
-  const { x, y } = tip(current);
-  cancelAnimationFrame(frame); pen = null; here.classList.remove('fly');
-  line.removeAttribute('stroke-dasharray'); line.removeAttribute('stroke-dashoffset');
-  line.setAttribute('d', `M${x + TAIL} ${y + 1}Q${x + 8} ${y - 1.4} ${x} ${y}`);
-  head.setAttribute('d', `M${x + 5.5} ${y - 4}Q${x + 2} ${y - 1.5} ${x} ${y}Q${x + 3} ${y + 1.300} ${x + 6} ${y + 4}`);
-}
-function fly(old) {
-  const a = tip(old), b = tip(current), i = stops.indexOf(old), j = stops.indexOf(current);
-  const out = Math.max(...stops.slice(Math.min(i, j), Math.max(i, j) + 1).map(s => tip(s).x)) + TAIL + 28;
-  let begin = `M${a.x} ${a.y}Q${a.x + 8} ${a.y - 1.4} ${a.x + TAIL} ${a.y + 1}`, y = a.y, done = TAIL;
-  if (pen !== null) { const p = line.getPointAtLength(pen); begin = `M${p.x} ${p.y}`; y = p.y; done = 0; }   // caught on the way
-  cancelAnimationFrame(frame);
-  line.setAttribute('d', `${begin}C${out} ${y} ${out} ${b.y} ${b.x + TAIL} ${b.y + 1}Q${b.x + 8} ${b.y - 1.4} ${b.x} ${b.y}`);
-  head.setAttribute('d', ''); here.classList.add('fly');
-  const len = line.getTotalLength(), ease = t => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
-  let t0 = null;
-  const step = t => {
-    t0 ??= t;
-    const k = (t - t0) / RUN;
-    if (k >= 1.25) return rest();
-    pen = done + (len - done) * ease(k);
-    const tail = Math.min(pen - .1, (len - TAIL) * ease(k - .22));
-    line.setAttribute('stroke-dasharray', `${pen - Math.max(0, tail)} ${len + 9}`);
-    line.setAttribute('stroke-dashoffset', -Math.max(0, tail));
-    frame = requestAnimationFrame(step);
-  };
-  step(performance.now());
-}
-function go(s) {
-  if (s === current) return;
-  const old = current;
-  current = s;
-  for (const x of stops) x === s ? x.a.setAttribute('aria-current', 'true') : x.a.removeAttribute('aria-current');
-  old && !still && here.checkVisibility() ? fly(old) : rest();
-}
-function place() {
-  let s = stops[0];
-  for (const x of stops) if (x.to.getBoundingClientRect().top <= innerHeight / 2) s = x;
-  if (scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 4) s = stops.at(-1);
-  go(s);
-}
-// A clicked link is marked at once; scrolling decides again when the page has come to rest.
-const hold = ms => { clearTimeout(held); held = setTimeout(() => { held = 0; place(); }, ms); };
-for (const s of stops) s.a.addEventListener('click', () => { go(s); hold(500); });
-addEventListener('scroll', () => held ? hold(160) : place(), { passive: true });
-
-const set = $('set'), open = set.querySelector('.open');
-const pop = on => { set.classList.toggle('on', on); open.setAttribute('aria-expanded', on); };
-open.onclick = () => pop(!set.classList.contains('on'));
-addEventListener('pointerdown', e => { if (!set.contains(e.target)) pop(false); });
-addEventListener('keydown', e => { if (e.key === 'Escape') pop(false); });
-set.addEventListener('focusout', () => pop(false));
-
-// A soft key click, made here: a few milliseconds of filtered noise.
-let audio = null, noise;
-function click(key) {
-  if (!audio || $('snd').getAttribute('aria-pressed') !== 'true') return;
-  const src = audio.createBufferSource(), tone = audio.createBiquadFilter(), gain = audio.createGain();
-  src.buffer = noise; tone.type = 'bandpass'; tone.frequency.value = key === ' ' ? 900 : 1700 + Math.random() * 500; gain.gain.value = .35;
-  src.connect(tone).connect(gain).connect(audio.destination); src.start();
-}
-$('snd').onclick = () => {
-  const on = $('snd').getAttribute('aria-pressed') !== 'true';
-  $('snd').setAttribute('aria-pressed', on);
-  if (on && !audio) {
-    audio = new AudioContext();
-    noise = audio.createBuffer(1, audio.sampleRate * .03, audio.sampleRate);
-    const d = noise.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 4;
-  }
-  click(' ');
+stage.addEventListener('keyup', e => { if (e.key === 'Shift') { down('Shift', false); if (alone) { takeOver(); toggle(); } alone = false; } });
+bar.onclick = e => { const b = e.target.closest('button'); if (b) { const was = live; choose(+b.dataset.i); draw(); if (was) stage.focus({ preventScroll: true }); } };
+$('keys').onpointerdown = e => {
+  const k = e.target.closest('span')?.dataset.k;
+  if (!k) return;
+  e.preventDefault(); tap(k);
+  if (k === '`' || k === 'Alt') return play('talk', true);
+  takeOver();
+  if (matchMedia('(hover:hover)').matches) stage.focus({ preventScroll: true });
+  if (k === 'Shift') toggle(); else if (press(k)) draw();
 };
+new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe(document.querySelector('.board'));
 
-/* ---------- copy buttons ---------- */
-
-for (const b of document.querySelectorAll('.code button')) b.onclick = () => {
-  const code = b.previousElementSibling, say = t => { b.textContent = SAY[lang][t]; setTimeout(() => b.textContent = SAY[lang].copy, 1500); };
-  const select = () => { getSelection().selectAllChildren(code); say('selected'); };
-  try { navigator.clipboard.writeText(code.textContent).then(() => say('copied'), select); } catch { select(); }
-};
+$('ways').innerHTML = [['xia', 'wu', 'kai', 'hui'], ['xia', 'w', 'kai', 'h'], ['x', 'w', 'k', 'h']].map(w =>
+  `<li><span class="caps">${w.map(s => [...s].map((c, i) => `<b${i ? '' : ' class="first"'}>${c}</b>`).join('')).join('')}</span><span class="n" data-n="${w.join('').length}"></span></li>`).join('');
 
 /* ---------- the voice stroke, drawn as in Ink of crates/ui/src/lib.rs ---------- */
 
@@ -427,23 +345,19 @@ function speak(to) {
   lang = to;
   const zh = to === 'zh';
   document.documentElement.lang = zh ? 'zh-CN' : 'en';
-  document.title = zh ? 'macime：打英文会猜词的中文输入法' : title;
+  document.title = zh ? 'macime：Windows 上的中英文输入法' : title;
   for (const [e, a, b] of texts) e.innerHTML = zh ? b : a;
   for (const [e, a, b] of labels) e.setAttribute('aria-label', zh ? b : a);
+  for (const e of document.querySelectorAll('[data-does]')) e.textContent = DOES[lang][e.dataset.does];
+  for (const e of document.querySelectorAll('[data-n]')) e.textContent = zh ? `${e.dataset.n} 键` : `${e.dataset.n} keys`;
   $('lang').textContent = zh ? 'English' : '中文';
   $('lang').lang = zh ? 'en' : 'zh-CN';
+  draw();
 }
-$('lang').onclick = () => {
-  speak(lang === 'zh' ? 'en' : 'zh');
-  try { localStorage.setItem('lang', lang); } catch {}
-  fit();
-};
+$('lang').onclick = () => { speak(lang === 'zh' ? 'en' : 'zh'); try { localStorage.setItem('lang', lang); } catch {} };
 let kept; try { kept = localStorage.getItem('lang'); } catch {}
-if (kept === 'zh') speak('zh');
-
-const fit = () => { draw(); drawEn(); if (current) rest(); };
-addEventListener('resize', fit);
-draw(); drawEn(); place();
-document.fonts?.ready.then(fit);
-document.fonts?.addEventListener('loadingdone', fit);
+speak(kept === 'zh' ? 'zh' : 'en');
+addEventListener('resize', draw);
+document.fonts?.ready.then(draw);
+play('en');
 }

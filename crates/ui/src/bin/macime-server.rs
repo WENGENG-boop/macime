@@ -20,7 +20,7 @@ use ui::caret::Caret;
 use ui::hotkey::{self, input, send, stroke, Tab};
 use ui::settings::{self, Settings};
 use ui::translate::{self, Service};
-use ui::update::{self, News, Release};
+use ui::update::{self, News};
 use ui::voice::{self, Live, Voice};
 use ui::{Ink, Place, Popup, Renderer};
 use windows::core::*;
@@ -76,7 +76,7 @@ const WM_NOTICE: u32 = WM_APP + 5;
 /// Not right after signing in; and when GitHub did not answer, not at once again.
 const FIRST_LOOK: Duration = Duration::from_secs(120);
 const LOOK_AGAIN: Duration = Duration::from_secs(3600);
-type Found = std::result::Result<Option<Release>, String>;
+type Found = std::result::Result<update::Found, String>;
 /// Let go sooner than this, the key was tapped: it goes on until the next press.
 const TAP: Duration = Duration::from_millis(350);
 
@@ -350,7 +350,7 @@ impl Server {
 
     /// Tell the user about a new version, once.
     fn take_news(&mut self, found: Found) {
-        let Ok(found) = found else { return };
+        let Ok(found) = found.and_then(|f| f.new) else { return };
         let mut news = News::load(&self.user);
         news.found(&found);
         if let Some(r) = found.filter(|r| r.version != news.told) {

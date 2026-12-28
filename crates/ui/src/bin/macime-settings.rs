@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use ui::settings::{self, Settings, PAGES};
 use ui::translate::{self, Service};
 use ui::hotkey::{self, Hotkey};
-use ui::update::{self, News, Ready, Release, VERSION};
+use ui::update::{self, News, Past, Ready, Release, VERSION};
 use ui::voice::{self, Voice};
 use ui::{color, Renderer, Theme};
 use windows::core::*;
@@ -34,12 +34,13 @@ const HEIGHT: f32 = 600.0;
 const SIDE: f32 = 190.0;
 const PAD: f32 = 24.0;
 const ROW: f32 = 52.0;
-const TABS: [&str; 7] = ["外观", "输入", "翻译", "语音", "统计", "关于", "上手"];
+const TABS: [&str; 8] = ["外观", "输入", "翻译", "语音", "统计", "关于", "上手", "更新"];
 /// From the top of the window down.
-const ORDER: [usize; 7] = [6, 0, 1, 2, 3, 4, 5];
-const ABOUT: usize = 5;
+const ORDER: [usize; 8] = [6, 0, 1, 2, 3, 4, 7, 5];
 /// Opened by the installer: what to do first.
 const START: usize = 6;
+/// New versions, and what changed in each.
+const UPDATE: usize = 7;
 /// Which of them have text boxes.
 const TRANSLATE: usize = 2;
 const VOICE: usize = 3;
@@ -79,7 +80,7 @@ const WM_FOUND: u32 = WM_APP + 5;
 const WM_LOADING: u32 = WM_APP + 6;
 /// All of it: a box with a Result<Ready, String>.
 const WM_LOADED: u32 = WM_APP + 7;
-/// The installer has ended and we are still here: a box with its exit code.
+/// The installer has ended and we are still here: a box with what to say.
 const WM_ENDED: u32 = WM_APP + 8;
 const PREVIEW: [&str; 9] = ["今天", "金天", "进天", "今", "金", "近", "进", "仅", "尽"];
 
@@ -108,11 +109,13 @@ enum Act {
     Folder,
     Auto,
     Update,
+    /// The list of versions on GitHub, in the browser.
+    Versions,
     /// To a page, from a button on another.
     Go(usize),
 }
 
-type Found = std::result::Result<Option<Release>, String>;
+type Found = std::result::Result<update::Found, String>;
 
 /// How far a new version has come.
 enum Update {
@@ -212,6 +215,10 @@ struct App {
     update: Update,
     /// A newer version is known of: a dot in the list of pages.
     news: bool,
+    /// Every version that is out, once GitHub has said.
+    past: Vec<Past>,
+    /// The installer started us after an update: worth saying even when GitHub has nothing newer.
+    updated: bool,
     /// What the user has managed to do on the first page.
     steps: [bool; 3],
     /// Why the server does not run.
@@ -500,7 +507,7 @@ impl App {
             }
             let c = if i == self.tab { 0xFFFFFFFF } else { p.text };
             f.text(name, rect(r.left + 14.0, r.top, r.right - r.left - 14.0, 32.0), 14.0, i == self.tab, c, 0)?;
-            if i == ABOUT && self.news {
+            if i == UPDATE && self.news {
                 f.fill(rect(r.right - 20.0, r.top + 12.0, 8.0, 8.0), 4.0, if i == self.tab { 0xFFFFFFFF } else { RED })?;
             }
             f.hit(r, Act::Tab(i), 8.0)?;
@@ -520,6 +527,7 @@ impl App {
             VOICE => self.speaking(f),
             4 => self.numbers(f),
             START => self.start(f),
+            UPDATE => self.updating(f),
             _ => self.about(f),
         }
     }
@@ -586,6 +594,12 @@ impl App {
     fn go_on(&mut self) {
         let h = self.hwnd;
         match std::mem::replace(&mut self.update, Update::Asking) {
+            // The project folder has its own way (tools/install.ps1): the installer would put a second
+            // copy next to it, without the words learned here.
+            Update::Found(r) if !engine::installed(&self.root) => {
+                self.update = Update::Found(r);
+                self.act(Act::Versions);
+            }
             Update::Found(r) => {
                 let (to, release) = (h.0 as isize, r.clone());
                 self.update = Update::Loading(r, 0);
@@ -612,6 +626,10 @@ impl App {
     }
 
     fn found(&mut self, found: Found) {
+        let found = found.and_then(|f| {
+            self.past = f.all;
+            f.new
+        });
         if let Ok(r) = &found {
             let mut news = News::load(&self.user);
             news.found(r);
@@ -622,6 +640,7 @@ impl App {
         }
         self.update = match found {
             Ok(Some(r)) => Update::Found(r),
+            Ok(None) if self.updated => Update::Done,
             Ok(None) => Update::Latest,
             Err(e) => Update::Failed(e),
         };
@@ -629,13 +648,13 @@ impl App {
 
     /// Start the installer, which closes this window; if it ends before that, nothing was installed.
     fn install(&mut self, ready: std::result::Result<Ready, String>) {
-        self.update = match ready.and_then(|r| Ok((r.install()?, r))) {
-            Ok((mut child, ready)) => {
+        self.update = match ready {
+            Ok(ready) => {
                 self.save_fields(false);
-                later::<Option<i32>>(self.hwnd, WM_ENDED, move || {
-                    let code = child.wait().ok().and_then(|s| s.code());
-                    drop(ready);
-                    code
+                // Not here: Windows looks through a program this large before it starts it.
+                later::<String>(self.hwnd, WM_ENDED, move || match ready.install().map(|mut c| c.wait()) {
+                    Ok(s) => format!("没有装上：安装被取消了（{}）", s.ok().and_then(|s| s.code()).unwrap_or(-1)),
+                    Err(e) => e,
                 });
                 Update::Installing
             }
@@ -1067,31 +1086,91 @@ impl App {
         Ok(())
     }
 
+    /// The icon of macime in a card, and two lines beside it.
+    fn heading(&self, f: &Frame, c: D2D_RECT_F, title: &str, says: &str, colour: u32) -> Result<()> {
+        f.fill(rect(c.left + 16.0, c.top + 18.0, 48.0, 48.0), 11.5, f.p.accent)?;
+        f.text("拼", rect(c.left + 16.0, c.top + 17.0, 48.0, 48.0), 30.0, true, 0xFFFFFFFF, 1)?;
+        f.text(title, rect(c.left + 80.0, c.top + 19.0, 260.0, 24.0), 16.0, true, f.p.text, 0)?;
+        f.text(says, rect(c.left + 80.0, c.top + 44.0, c.right - c.left - 80.0 - 148.0, 20.0), 12.5, false, colour, 0)
+    }
+
+    fn updating(&self, f: &mut Frame) -> Result<()> {
+        let p = f.p;
+        let own = engine::installed(&self.root);
+        let c = f.card(66.0, 1, 84.0)?;
+        let mb = |n: u64| (n + (1 << 20) - 1) >> 20;
+        let (says, colour, button): (String, u32, &str) = match &self.update {
+            Update::Idle => ("新版本从 GitHub 来".into(), p.soft, "检查更新"),
+            Update::Asking => ("正在问 GitHub…".into(), p.soft, "检查更新"),
+            Update::Latest => ("已经是最新的".into(), p.soft, "检查更新"),
+            Update::Done => ("更新好了，已经是最新的".into(), p.text, "检查更新"),
+            Update::Found(r) if own => (format!("可以更新到 {}，要下载 {} MB", r.version, mb(r.size)), p.text, "下载并安装"),
+            Update::Found(r) => (format!("{} 已发布。这是开发版，不会自动装", r.version), p.text, "看新版本"),
+            Update::Loading(r, part) => (format!("正在下载 {}：{} / {} MB", r.version, mb(r.size * *part as u64 / 100), mb(r.size)), p.soft, "正在下载…"),
+            Update::Installing => ("请在弹出的窗口里点“是”，装好会自己回来".into(), p.text, "正在安装…"),
+            Update::Failed(e) => (e.clone(), RED, "再试一次"),
+        };
+        self.heading(f, c, &format!("macime {VERSION}"), &says, colour)?;
+        let b = rect(c.right - 16.0 - 120.0, c.top + 27.0, 120.0, 30.0);
+        if matches!(self.update, Update::Found(_)) {
+            // The one thing to do here.
+            f.fill(b, 8.0, p.accent)?;
+            f.text(button, b, 13.0, true, 0xFFFFFFFF, 1)?;
+            f.hit(b, Act::Update, 8.0)?;
+        } else {
+            f.button(b, button, false, Act::Update)?;
+        }
+        if let Update::Loading(_, part) = &self.update {
+            let bar = rect(c.left + 80.0, c.top + 70.0, c.right - c.left - 80.0 - 152.0, 4.0);
+            f.fill(bar, 2.0, p.well)?;
+            f.fill(rect(bar.left, bar.top, ((bar.right - bar.left) * *part as f32 / 100.0).max(4.0), 4.0), 2.0, p.accent)?;
+        }
+
+        let c = f.card(166.0, 1, ROW)?;
+        f.label(c, 0, "自动检查更新", "每天问一次 GitHub，有新版本只提醒一次，不会自己安装")?;
+        f.switch(c, 0, self.s.update, Act::Auto)?;
+
+        // As many versions as there is room for; the rest is on GitHub.
+        let (top, end) = (234.0, HEIGHT - 58.0);
+        let height = |v: &Past| 44.0 + 21.0 * v.notes.len() as f32;
+        let mut all = 36.0;
+        let mut shown = 0;
+        for v in &self.past {
+            if top + all + height(v) > end {
+                break;
+            }
+            all += height(v);
+            shown += 1;
+        }
+        let c = f.card(top, 1, if shown > 0 { all } else { 84.0 })?;
+        f.text("每个版本的变化", rect(c.left + 16.0, c.top + 10.0, 300.0, 22.0), 13.0, true, p.text, 0)?;
+        if shown == 0 {
+            f.text("连上 GitHub 以后，这里会列出来。", rect(c.left + 16.0, c.top + 42.0, c.right - c.left - 32.0, 20.0), 12.5, false, p.soft, 0)?;
+        }
+        let mut y = c.top + 36.0;
+        for (i, v) in self.past[..shown].iter().enumerate() {
+            if i > 0 {
+                f.fill(rect(c.left + 16.0, y, c.right - c.left - 32.0, 1.0), 0.0, p.line)?;
+            }
+            f.text(&v.version, rect(c.left + 16.0, y + 8.0, 80.0, 22.0), 14.0, true, p.text, 0)?;
+            let (tag, colour) = if update::newer(&v.version, VERSION) { ("新版本", p.accent) } else if v.version == VERSION { ("现在用的", p.soft) } else { ("", p.soft) };
+            f.text(tag, rect(c.left + 80.0, y + 8.0, 120.0, 22.0), 12.0, true, colour, 0)?;
+            f.text(&v.date, rect(c.right - 136.0, y + 8.0, 120.0, 22.0), 12.0, false, p.soft, 2)?;
+            for (n, line) in v.notes.iter().enumerate() {
+                f.text(&format!("• {line}"), rect(c.left + 16.0, y + 32.0 + 21.0 * n as f32, c.right - c.left - 32.0, 20.0), 12.5, false, p.soft, 0)?;
+            }
+            y += height(v);
+        }
+        f.button(rect(c.left, c.bottom + 12.0, 152.0, 30.0), "在 GitHub 上看全部", false, Act::Versions)
+    }
+
     fn about(&self, f: &mut Frame) -> Result<()> {
         let p = f.p;
         let c = f.card(66.0, 1, 84.0)?;
-        f.fill(rect(c.left + 16.0, c.top + 18.0, 48.0, 48.0), 11.5, p.accent)?;
-        f.text("拼", rect(c.left + 16.0, c.top + 17.0, 48.0, 48.0), 30.0, true, 0xFFFFFFFF, 1)?;
-        f.text(ipc::NAME, rect(c.left + 80.0, c.top + 19.0, 300.0, 24.0), 16.0, true, p.text, 0)?;
-        let (says, colour, button) = match &self.update {
-            Update::Idle => (String::new(), p.soft, "检查更新".into()),
-            Update::Asking => ("正在问 GitHub…".into(), p.soft, "检查更新".into()),
-            Update::Latest => ("已经是最新的".into(), p.soft, "检查更新".into()),
-            Update::Done => ("更新好了".into(), p.text, "检查更新".into()),
-            Update::Found(r) => (format!("可以更新到 {}（{} MB）", r.version, (r.size + (1 << 20) - 1) >> 20), p.text, format!("更新到 {}", r.version)),
-            Update::Loading(r, part) => (format!("正在下载 {}", r.version), p.soft, format!("{part}%")),
-            Update::Installing => ("请在弹出的窗口里点“是”".into(), p.text, "正在安装…".into()),
-            Update::Failed(e) => (e.clone(), RED, "再试一次".into()),
-        };
-        let says = if says.is_empty() { format!("版本 {VERSION}") } else { format!("版本 {VERSION} · {says}") };
-        f.text(&says, rect(c.left + 80.0, c.top + 44.0, c.right - c.left - 80.0 - 148.0, 20.0), 12.0, false, colour, 0)?;
-        f.button(rect(c.right - 16.0 - 120.0, c.top + 27.0, 120.0, 30.0), &button, false, Act::Update)?;
+        self.heading(f, c, ipc::NAME, &format!("版本 {VERSION}"), p.soft)?;
+        f.button(rect(c.right - 16.0 - 120.0, c.top + 27.0, 120.0, 30.0), if self.news { "有新版本" } else { "更新" }, false, Act::Go(UPDATE))?;
 
-        let c = f.card(166.0, 1, ROW)?;
-        f.label(c, 0, "自动检查更新", "每天问一次 GitHub 有没有新版本，不发送打字内容")?;
-        f.switch(c, 0, self.s.update, Act::Auto)?;
-
-        let c = f.card(234.0, 1, 136.0)?;
+        let c = f.card(166.0, 1, 136.0)?;
         f.text("打字不联网", rect(c.left + 16.0, c.top + 12.0, 400.0, 24.0), 14.0, true, p.text, 0)?;
         for (i, line) in [
             "• 词库、模型和计算都在本机。只有翻译、语音和检查更新会联网。",
@@ -1105,22 +1184,10 @@ impl App {
             f.text(line, rect(c.left + 16.0, c.top + 40.0 + 21.0 * i as f32, c.right - c.left - 32.0, 20.0), 12.5, false, p.soft, 0)?;
         }
 
-        let c = f.card(386.0, 1, ROW)?;
+        let c = f.card(318.0, 1, ROW)?;
         f.label(c, 0, "我的数据", &self.user.display().to_string())?;
-        f.button(rect(c.right - 16.0 - 96.0, c.top + 11.0, 96.0, 30.0), "打开文件夹", false, Act::Folder)?;
-
-        let (Update::Found(r) | Update::Loading(r, _)) = &self.update else { return Ok(()) };
-        if r.notes.is_empty() {
-            return Ok(());
-        }
-        let c = f.card(454.0, 1, 44.0 + 21.0 * r.notes.len() as f32)?;
-        f.text(&format!("{} 有什么变化", r.version), rect(c.left + 16.0, c.top + 10.0, 400.0, 22.0), 13.0, true, p.text, 0)?;
-        for (i, line) in r.notes.iter().enumerate() {
-            f.text(&format!("• {line}"), rect(c.left + 16.0, c.top + 34.0 + 21.0 * i as f32, c.right - c.left - 32.0, 20.0), 12.5, false, p.soft, 0)?;
-        }
-        Ok(())
+        f.button(rect(c.right - 16.0 - 96.0, c.top + 11.0, 96.0, 30.0), "打开文件夹", false, Act::Folder)
     }
-
     fn act(&mut self, a: Act) {
         let before = self.s.clone();
         let asked = std::mem::take(&mut self.sure);
@@ -1142,12 +1209,17 @@ impl App {
                 }
                 // The user came because of it.
                 self.news = News::load(&self.user).waiting();
-                if i == ABOUT && self.news && matches!(self.update, Update::Idle | Update::Latest | Update::Failed(_)) {
+                // And with the daily question allowed, this one is too: the list of versions comes with it.
+                let ask = self.news || (self.s.update && self.past.is_empty());
+                if i == UPDATE && ask && matches!(self.update, Update::Idle | Update::Latest | Update::Done | Update::Failed(_)) {
                     self.go_on();
                 }
             }
             Act::Auto => self.s.update ^= true,
             Act::Update => self.go_on(),
+            Act::Versions => unsafe {
+                ShellExecuteW(None, w!("open"), &HSTRING::from(update::PAGE), None, None, SW_SHOWNORMAL);
+            },
             Act::Translate => self.s.translate ^= true,
             Act::Send => self.s.translate_send ^= true,
             Act::Field(i) => unsafe {
@@ -1367,8 +1439,7 @@ unsafe fn handle(app: &mut App, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option
             let _ = InvalidateRect(h, None, false);
         }
         WM_ENDED => {
-            let code = *Box::from_raw(l.0 as *mut Option<i32>);
-            app.update = Update::Failed(format!("没有装上：安装被取消了（{}）", code.unwrap_or(-1)));
+            app.update = Update::Failed(*Box::from_raw(l.0 as *mut String));
             let _ = InvalidateRect(h, None, false);
         }
         WM_TIMER => {
@@ -1470,7 +1541,7 @@ fn main() -> Result<()> {
     let page = match arg.as_deref() {
         Some("voice") => VOICE,
         Some("start") => START,
-        Some("update" | "updated") => ABOUT,
+        Some("update" | "updated") => UPDATE,
         _ => 0,
     };
     let class_name = HSTRING::from(ipc::class("macime.settings"));
@@ -1553,6 +1624,8 @@ fn main() -> Result<()> {
             top: 0,
             root,
             update: if arg.as_deref() == Some("updated") { Update::Done } else { Update::Idle },
+            past: vec![],
+            updated: arg.as_deref() == Some("updated"),
             steps: [false; 3],
             trouble: None,
         });
