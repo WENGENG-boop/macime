@@ -531,7 +531,7 @@ impl App {
         for (i, (name, note)) in [
             ("按 Win + 空格，换成 macime 拼音", "任务栏右下角出现“中”就对了"),
             ("在下面打 jintian，按空格", "拼音、首字母、英文可以混在一行里打"),
-            ("按一下 Shift，打 tom，按 Tab", "英文模式下会提示整个单词，Tab 补上"),
+            ("按一下 Shift，打 tomo，按 Tab", "英文模式下会提示整个单词，Tab 补上"),
         ]
         .into_iter()
         .enumerate()
@@ -544,11 +544,11 @@ impl App {
         }
         let c = f.card(FIRST_CARD.0, 1, FIRST_CARD.1)?;
         let (line, colour) = match &self.trouble {
-            Some(e) => (format!("后台程序没有启动：{e}"), RED),
-            None if self.steps == [true; 3] => ("都会了。在别的程序里也是这样打。".into(), p.text),
-            None => ("在这里试".into(), p.text),
+            Some(_) => ("后台程序没有启动，现在打不了字。重新安装一次多半能好", RED),
+            None if self.steps == [true; 3] => ("都会了。在别的程序里也是这样打。", p.text),
+            None => ("在这里试", p.text),
         };
-        f.text(&line, rect(c.left + 16.0, c.top + 8.0, c.right - c.left - 32.0, 22.0), 13.0, true, colour, 0)?;
+        f.text(line, rect(c.left + 16.0, c.top + 8.0, c.right - c.left - 32.0, 22.0), 13.0, true, colour, 0)?;
         f.fill(field_rect(FIRST), 7.0, p.field)?;
         f.hit(field_rect(FIRST), Act::Field(FIRST), 7.0)?;
 
@@ -562,6 +562,9 @@ impl App {
         f.button(rect(c.right - 16.0 - 84.0, y(1), 84.0, 30.0), if self.voice.missing().is_none() { "已设置" } else { "去设置" }, false, Act::Go(VOICE))?;
         f.label(c, 2, "自动检查更新", "每天问一次 GitHub 有没有新版本，不发送打字内容")?;
         f.switch(c, 2, self.s.update, Act::Auto)?;
+        if let Some(e) = &self.trouble {
+            return f.lines(&format!("没有启动的原因：{e}"), rect(c.left, c.bottom + 8.0, c.right - c.left, 60.0), 12.0, p.soft);
+        }
         f.text("以后右键点任务栏上的“中”，就能打开这个窗口。", rect(c.left, c.bottom + 14.0, c.right - c.left, 20.0), 12.5, false, p.soft, 0)
     }
 

@@ -4,6 +4,7 @@
 #   1. Raise the version in Cargo.toml, commit and push.
 #   2. tools\release.ps1                                     builds and checks; publishes nothing
 #   3. tools\release.ps1 -Publish -Notes '...', '...'        the same, and then publishes it
+#      With -Draft too it is only put there, for you alone to see; publish it on its page.
 #
 # The notes are what people see in the settings window before they update: at most four short lines.
 #
@@ -13,6 +14,7 @@
 #                                          models; copies that have others get the first one.
 param(
     [switch]$Publish,
+    [switch]$Draft,
     [string[]]$Notes = @(),
     # The folder that has data and third_party.
     [string]$From = (Split-Path -Parent $PSScriptRoot),
@@ -129,6 +131,7 @@ if ($Publish) {
         $a = $there.assets | Where-Object name -eq (Split-Path -Leaf $f)
         if ($a.digest -ne ('sha256:' + (Get-FileHash $f).Hash.ToLower())) { throw "$f did not arrive whole; the release is still a draft" }
     }
+    if ($Draft) { "a draft: https://github.com/$repo/releases"; return }
     gh release edit "v$version" -R $repo --draft=false --latest
     "published: https://github.com/$repo/releases/tag/v$version"
 }

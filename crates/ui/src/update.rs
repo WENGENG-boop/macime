@@ -152,7 +152,9 @@ impl Ready {
     /// Start the installer. It asks for administrator rights itself, closes our programs, and opens
     /// the settings window again when it is done.
     pub fn install(&self) -> Result<Child, String> {
-        Command::new(&self.file).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]).spawn().map_err(|e| format!("安装程序打不开：{e}"))
+        // A test stays out of the user's sight.
+        let show = if std::env::var_os("MACIME_PIPE").is_some() { "/VERYSILENT" } else { "/SILENT" };
+        Command::new(&self.file).args([show, "/SUPPRESSMSGBOXES", "/NORESTART"]).spawn().map_err(|e| format!("安装程序打不开：{e}"))
     }
 }
 

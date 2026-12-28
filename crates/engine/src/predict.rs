@@ -443,7 +443,8 @@ mod tests {
     fn predict_examples() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/en/predict.bin");
         let mut p = Predictor::load(&root).unwrap();
-        for (text, want) in [("Call me tomo", "tomorrow"), ("Thank ", "you"), ("I don't ", "know"), ("Where are ", "you"), ("Oh my ", "god")] {
+        // The first is what the first page of the settings window has the user type.
+        for (text, want) in [("tomo", "tomorrow"), ("今天 tomo", "tomorrow"), ("Call me tomo", "tomorrow"), ("Thank ", "you"), ("I don't ", "know"), ("Where are ", "you"), ("Oh my ", "god")] {
             let t = std::time::Instant::now();
             let got = p.hint(text, true);
             println!("{text:?} -> {got:?} in {:?}", t.elapsed());

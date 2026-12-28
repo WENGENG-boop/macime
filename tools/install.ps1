@@ -1,4 +1,5 @@
-﻿# Install macime as a Windows input method for this user.
+﻿# Install macime from this project folder, for whoever works on it. Everybody else gets the installer
+# that tools\release.ps1 makes, which needs nothing of what is here.
 #
 #   powershell -ExecutionPolicy Bypass -File D:\开发\输入法\tools\install.ps1
 #
@@ -24,6 +25,13 @@ foreach ($f in 'macime_tsf.dll', 'macime-server.exe', 'macime-settings.exe') {
 }
 New-Item -ItemType Directory -Force $dst | Out-Null
 
+# Without the compiled dictionaries there would be no candidates at all.
+if (-not (Test-Path (Join-Path $root 'data\user\build\mi_quanpin.schema.yaml'))) {
+    Write-Host 'Compiling the dictionaries...'
+    & (Join-Path $src 'cli.exe') deploy
+    if ($LASTEXITCODE) { throw 'could not compile the dictionaries: are data\shared and third_party there?' }
+}
+
 # Replace our own programs only if they changed: typing stops working while the server is away.
 # An application may start the server again before the copy, so try more than once.
 foreach ($p in 'macime-server', 'macime-settings') {
@@ -44,7 +52,7 @@ if (Test-Path $dll) {
         Rename-Item $dll ("macime_tsf.old-{0}.dll" -f (Get-Date -Format 'yyyyMMddHHmmss'))
     }
 }
-Get-ChildItem $dst -Filter 'macime_tsf.old-*.dll' | ForEach-Object { try { Remove-Item $_.FullName -Force } catch {} }
+Get-ChildItem $dst -Filter '*.old-*' | ForEach-Object { try { Remove-Item $_.FullName -Force } catch {} }
 Copy-Item (Join-Path $src 'macime_tsf.dll') $dll
 
 # ALL APPLICATION PACKAGES: read and execute, so sandboxed (Store) apps can load the DLL.
@@ -68,4 +76,11 @@ $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environ
 $lnk.TargetPath = $settings
 $lnk.WorkingDirectory = $dst
 $lnk.Save()
+
+# It loads for a moment; if it cannot, it writes down why and ends.
+$pipe = 'macime.{0}' -f (Get-Process -Id $PID).SessionId
+for ($i = 0; -not ([IO.Directory]::GetFiles('\\.\pipe\') -match ('\\' + [regex]::Escape($pipe) + '$')); $i++) {
+    if ($i -ge 50) { throw "the server does not run: $(Get-Content (Join-Path $root 'data\user\trouble.txt') -Encoding UTF8 -ErrorAction SilentlyContinue)" }
+    Start-Sleep -Milliseconds 200
+}
 Write-Host 'Installed. Switch to "macime 拼音" with Win+Space.'
