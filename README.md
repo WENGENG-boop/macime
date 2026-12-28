@@ -175,10 +175,12 @@ tools\install.ps1                         # 装到本机，会弹一次管理员
 
 ## 许可证
 
-macime 自己的代码用 [MIT-NC](LICENSE)：可以免费使用、修改和分享，但**只限非商业用途**，要保留版权声明。想用在商业上，先来[提一个 issue](https://github.com/WENGENG-boop/macime/issues) 问。
+macime 自己的代码用 [MITNC-1.1](LICENSE)（MIT + No Capture）。可以免费使用、修改、分发和出售，商用也行，要保留版权声明和整份许可证。
 
-macime's own code is under the [MIT-NC License](LICENSE): free to use, change and share for non-commercial purposes only.
+它不授权给一类 AI 公司：用公开的内容训练通用模型，却限制公众拿它做正当研究、自己留着不受限的版本，或者只把最强的模型给挑选过的少数对象。具体条件和例外以 [LICENSE](LICENSE) 为准。NC 在这里不是“非商业”。
 
-下面这些是别人的作品，各用各的许可证，不受这个限制。
+macime's own code is under [MITNC-1.1](LICENSE) (MIT + No Capture): free to use, change, share and sell, commercially too, except by the AI companies its Section 2 excludes. It is source-available, not OSI open source.
+
+下面这些是别人的作品，各用各的许可证，不受 MITNC 的限制。
 
 [librime](https://github.com/rime/librime)（BSD-3）、[雾凇拼音](https://github.com/iDvel/rime-ice)（GPL-3.0）、[万象语言模型](https://github.com/amzxyz/RIME-LMDG)（CC BY 4.0）、[Evil-1](https://huggingface.co/tsubaki39/Evil-1)（CC BY-SA 4.0）、[Tatoeba](https://tatoeba.org)（CC BY 2.0）。完整的说明在 [tools/licenses/NOTICES.txt](tools/licenses/NOTICES.txt)。

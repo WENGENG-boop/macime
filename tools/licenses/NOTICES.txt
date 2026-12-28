@@ -1,7 +1,7 @@
-﻿macime 自己的代码用 MIT-NC 许可证，只许非商业使用。下面这些项目和数据是别人的，各用各的许可证，
-不受“非商业”的限制。
-macime's own code is under the MIT-NC License: non-commercial use only. The following works are by
-others and keep their own licenses; that limit does not apply to them.
+﻿macime 自己的代码用 MITNC-1.1 许可证（MIT + No Capture）。下面这些项目和数据是别人的，各用各的许可证，
+不受 MITNC 的限制。
+macime's own code is under the MIT + No Capture License (MITNC-1.1). The following works are by
+others and keep their own licenses; the limits of MITNC-1.1 do not apply to them.
 
 雾凇拼音 rime-ice (https://github.com/iDvel/rime-ice)
   Dictionaries, in compiled form: data\build, data\shared. License: GPL-3.0, see GPL-3.0.txt.
