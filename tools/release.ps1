@@ -87,6 +87,7 @@ Invoke-Step 'files' {
     foreach ($f in 'macime_tsf.dll', 'macime-server.exe', 'macime-settings.exe') { Copy-Item "$built\$f" $stage -Force }
     Copy-Item "$From\third_party\librime\dist\lib\rime.dll" $stage -Force
     Copy-Item "$PSScriptRoot\licenses\*" "$stage\licenses" -Force
+    Copy-Item "$PSScriptRoot\..\LICENSE" "$stage\licenses\macime-MIT-NC.txt" -Force
     Copy-Item "$From\data\shared\LICENSE-rime-ice.txt" "$stage\licenses\GPL-3.0.txt" -Force
     Copy-Item "$From\third_party\evil-1\LICENSE" "$stage\licenses\CC-BY-SA-4.0.txt" -Force
 }

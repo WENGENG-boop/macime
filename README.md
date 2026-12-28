@@ -173,6 +173,12 @@ tools\install.ps1                         # 装到本机，会弹一次管理员
 
 不加 `-Publish` 只做安装包，不发布。
 
-## 用到的项目
+## 许可证
+
+macime 自己的代码用 [MIT-NC](LICENSE)：可以免费使用、修改和分享，但**只限非商业用途**，要保留版权声明。想用在商业上，先来[提一个 issue](https://github.com/WENGENG-boop/macime/issues) 问。
+
+macime's own code is under the [MIT-NC License](LICENSE): free to use, change and share for non-commercial purposes only.
+
+下面这些是别人的作品，各用各的许可证，不受这个限制。
 
 [librime](https://github.com/rime/librime)（BSD-3）、[雾凇拼音](https://github.com/iDvel/rime-ice)（GPL-3.0）、[万象语言模型](https://github.com/amzxyz/RIME-LMDG)（CC BY 4.0）、[Evil-1](https://huggingface.co/tsubaki39/Evil-1)（CC BY-SA 4.0）、[Tatoeba](https://tatoeba.org)（CC BY 2.0）。完整的说明在 [tools/licenses/NOTICES.txt](tools/licenses/NOTICES.txt)。

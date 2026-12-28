@@ -1,9 +1,13 @@
-﻿macime 用到了下面这些项目和数据。macime uses the following works.
+﻿macime 自己的代码用 MIT-NC 许可证，只许非商业使用。下面这些项目和数据是别人的，各用各的许可证，
+不受“非商业”的限制。
+macime's own code is under the MIT-NC License: non-commercial use only. The following works are by
+others and keep their own licenses; that limit does not apply to them.
 
 雾凇拼音 rime-ice (https://github.com/iDvel/rime-ice)
   Dictionaries, in compiled form: data\build, data\shared. License: GPL-3.0, see GPL-3.0.txt.
   Their sources are at the address above; how they are compiled is in tools/gen_data.py of
   https://github.com/WENGENG-boop/macime
+  Also from there, in the source code: website/words.js, and the same list in website/macime.html.
 
 万象拼音 RIME-LMDG (https://github.com/amzxyz/RIME-LMDG)
   Grammar model: data\shared\wanxiang-lts-zh-hans.gram, unchanged.
@@ -17,13 +21,28 @@ Evil-1 by tsubaki39 (https://huggingface.co/tsubaki39/Evil-1)
 Tatoeba (https://tatoeba.org)
   Sentences, used to train the English model. License: CC BY 2.0 FR,
   https://creativecommons.org/licenses/by/2.0/fr/
+  In the source code, website/words-en.js and the same list in website/macime.html are word counts
+  of these sentences.
+
+Host Grotesk (https://github.com/Element-Type/HostGrotesk)
+  The typeface of the website: website/host.woff2, and in website/macime.html.
+  Copyright 2023 The Host Grotesk Project Authors. License: SIL Open Font License 1.1,
+  https://openfontlicense.org
 
 Also used to train the English model: OpenSubtitles through OPUS (https://opus.nlpl.eu,
 http://www.opensubtitles.org) and Peter Norvig's word counts (https://norvig.com/ngrams/).
 
-librime (https://github.com/rime/librime)
-  rime.dll, unchanged. License: BSD-3-Clause:
+Lua 5.4 (https://www.lua.org), inside rime.dll
+  Copyright (C) 1994-2026 Lua.org, PUC-Rio. License: MIT, https://www.lua.org/license.html
+
+librime (https://github.com/rime/librime) and the plugins built into it: librime-octagram
+(https://github.com/lotem/librime-octagram), librime-lua (https://github.com/hchunhui/librime-lua)
+and librime-predict (https://github.com/rime/librime-predict)
+  rime.dll, unchanged. In the source code, crates/engine/src/gram.rs follows librime-octagram.
+  License of all four: BSD-3-Clause:
 Copyright (c) 2014, RIME Developers
+Copyright (c) 2021, librime-lua Developers
+Copyright (c) 2023, RIME Developers
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
