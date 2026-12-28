@@ -9,13 +9,17 @@
   Grammar model: data\shared\wanxiang-lts-zh-hans.gram, unchanged.
   License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
 
+Evil-1 by tsubaki39 (https://huggingface.co/tsubaki39/Evil-1)
+  Chinese language model: data\lm\evil-1.q8_0.gguf, unchanged.
+  License: CC BY-SA 4.0, see CC-BY-SA-4.0.txt,
+  https://creativecommons.org/licenses/by-sa/4.0/
+
 Tatoeba (https://tatoeba.org)
-  Sentences, used to train the models. License: CC BY 2.0 FR,
+  Sentences, used to train the English model. License: CC BY 2.0 FR,
   https://creativecommons.org/licenses/by/2.0/fr/
 
-Also used to train the models: LCCC (https://github.com/thu-coai/CDial-GPT), OpenSubtitles through
-OPUS (https://opus.nlpl.eu, http://www.opensubtitles.org), and Peter Norvig's word counts
-(https://norvig.com/ngrams/).
+Also used to train the English model: OpenSubtitles through OPUS (https://opus.nlpl.eu,
+http://www.opensubtitles.org) and Peter Norvig's word counts (https://norvig.com/ngrams/).
 
 librime (https://github.com/rime/librime)
   rime.dll, unchanged. License: BSD-3-Clause:

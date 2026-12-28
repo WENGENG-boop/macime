@@ -6,3 +6,4 @@ edition.workspace = true
 [dependencies]
 libloading = "0.8"
 memmap2 = "0.9"
+rayon = "1"

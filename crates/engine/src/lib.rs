@@ -1,15 +1,16 @@
-pub mod charlm;
 pub mod decode;
 pub mod detect;
 pub mod english;
 pub mod gram;
+pub mod llama;
 pub mod picks;
 pub mod predict;
 pub mod rime;
+mod simd;
 pub mod stats;
 
 use detect::Detector;
-use charlm::CharLM;
+use llama::Llama;
 use decode::{Features, Weights};
 use gram::{Gram, Words};
 use std::collections::HashMap;
@@ -99,7 +100,8 @@ impl Paths {
             shared: next.as_ref().map_or(root.join("data/shared"), |n| n.join("shared")),
             user: user_dir(root),
             build: next.as_ref().map_or(root.join(build), |n| n.join("build")),
-            lm: root.join("data/lm/charlm.bin"),
+            // MACIME_LM: another one, for comparisons.
+            lm: std::env::var_os("MACIME_LM").map_or(root.join("data/lm/evil-1.q8_0.gguf"), PathBuf::from),
         }
     }
 }
@@ -276,13 +278,24 @@ pub struct Engine {
     after_english: bool,
     list: Vec<Candidate>,
     highlight: usize,
-    lm: Option<CharLM>,
+    lm: Option<Llama>,
     /// What was typed lately, in memory only, and the model's state after reading it.
     history: String,
-    lm_state: Option<charlm::State>,
+    lm_state: Option<llama::State>,
     /// Scored prefixes, valid while the history they continue is this one.
-    lm_memo: Option<(String, charlm::Memo)>,
+    lm_memo: Option<(String, llama::Memo)>,
+    /// See OWN_WEIGHT.
+    pub own_weight: f32,
+    /// See PICK_CHAR; 0: the last choice comes first for characters as for words.
+    pub pick_char: f32,
+    pub pick_last: f32,
+    /// Of rime's candidates, how many read all of the letters (the first ones).
+    whole: usize,
+    /// Leading candidates whose order already counts what was chosen before.
+    weighed: usize,
     lm_on: bool,
+    /// For benchmarks: only take the letters in, without looking for candidates.
+    pub quiet: bool,
     /// How much the dictionary's own order counts against the model.
     pub rerank_weight: f32,
     /// How many leading candidates the model may reorder.
@@ -295,8 +308,6 @@ pub struct Engine {
     spans: HashMap<String, Span>,
     /// Words from other splits of a stretch (split_words), for this composition only.
     splits: HashMap<String, Vec<String>>,
-    /// Choosing among rime's sentences and the decoder's: for input with bare initials, and without.
-    pub pool_weights: [Weights; 2],
     /// Inputs that read as fewer characters than this keep the plain reordering.
     pub pool_min_chars: usize,
     /// Off: no decoder (for comparisons).
@@ -307,8 +318,6 @@ pub struct Engine {
     pub split_on: bool,
     /// ... and in the decoder's words for every stretch.
     pub split_decode: bool,
-    /// Reordering rime's leading candidates when the decoder is not used, [full, with initials].
-    pub word_weights: [Weights; 2],
     /// Decoder: words kept per stretch of letters, and sentences kept per position.
     pub span_keep: usize,
     /// ... for a single spelled syllable.
@@ -340,51 +349,35 @@ const HISTORY_MAX: usize = 64;
 /// with initials 79.0% at 0, 79.6% at 2, 79.5% at 3..; whole sentences with initials no different.
 const GRAM_ABBREV_MAX: usize = 2;
 const HISTORY_KEEP: usize = 32;
-/// Weights for choosing among sentences, [full spelling, with initials], tuned on the even half
-/// of the benchmark from features the engine dumped (cli eflow, MACIME_FEATS).
-/// With initials, whole sentences: 31.3% -> 36.3% first (odd half: 32.2% -> 35.3%).
-/// Fully spelled sentences: the first choice stays as good (73.3% -> 72.8%, odd 73.4% -> 73.5%)
-/// but the sentence meant is among the first three far more often (75.8% -> 84.4%, odd
-/// 75.3% -> 82.4%), measured with the model trained on subtitles too.
-/// With initials, the larger model and a bonus for the character model's favourite plus scores
-/// per character (lm_top, lm_char, dict_char) choose better again: on the rows decoded,
-/// 36.1% -> 39.4% (odd half 36.8% -> 40.5%); retuned for 32 decoded sentences.
-const POOL_WEIGHTS: [Weights; 2] = [
-    Weights { lm: 0.25, not_rime: 8.0, not_dec: 1.0, ..Weights::NONE },
-    Weights {
-        lm: 0.75,
-        gram: 0.75,
-        dict: 0.25,
-        rime_rank: 6.0,
-        not_rime: 16.0,
-        dec_rank: 1.0,
-        lm_top: 6.0,
-        lm_char: 20.0,
-        dict_char: 4.0,
-        ..Weights::NONE
-    },
-];
-/// Shortest first candidate the decoder runs for. Four characters with initials are as often a
-/// word (an idiom, a name) as a sentence: there rime's order counts for more and the model's
-/// favourite for nothing (POOL_WEIGHTS_FOUR; on those rows 65.8% -> 75.7%, odd half 55.7% -> 57.7%).
-/// Fully spelled input starts at POOL_MIN_FULL.
+/// Weights for choosing among candidates, tuned on the even half of the benchmark from features the
+/// engine dumped (cli eflow, MACIME_FEATS); the numbers here are for the odd half. With Evil-1 as
+/// the character model little else is needed: the many weights that helped a small model only
+/// did harm (spelled sentences 84.4% -> 85.4% without them, with initials 51.1% -> 52.6%).
+const SENTENCE: Weights = Weights { gram: 0.0, dict: 0.1, rime_rank: 0.0, not_rime: 0.0 };
+/// Four characters with initials are as often a word (an idiom, a name) as a sentence: there rime's
+/// order counts. Words 77.5% -> 90%, sentences 54% -> 51%.
+const SENTENCE_FOUR: Weights = Weights { gram: 0.0, dict: 0.375, rime_rank: 1.5, not_rime: 6.0 };
+/// Words, [full spelling, with initials]: 93.6% and 75.2% of those there is a choice for.
+const WORD: [Weights; 2] =
+    [Weights { gram: 0.1, dict: 0.2, rime_rank: 0.8, not_rime: 4.8 }, Weights { gram: 0.0, dict: 0.1, rime_rank: 0.5, not_rime: 0.0 }];
+/// Shortest first candidate the decoder runs for, with initials and fully spelled.
 const POOL_MIN_CHARS: usize = 4;
 const POOL_MIN_FULL: usize = 5;
-const POOL_WEIGHTS_FOUR: Weights =
-    Weights { lm: 0.5, gram: 0.5, dict: 0.5, rime_rank: 2.0, not_rime: 16.0, dec_rank: 1.0, not_dec: 2.0, ..Weights::NONE };
-/// Reordering without the decoder, [full spelling, with initials]. Tuned on the even half from
-/// dumped features. With the chat-only model, against the old rule (model - 2 ln(1 + rank)) on
-/// the rows it reorders: words with initials 59.0% -> 63.3% (odd 56.5% -> 61.3%), fully spelled
-/// words 90.6% -> 91.5% (odd 90.5% -> 91.2%). The model trained on subtitles too earns more
-/// weight (fully spelled 90.4% -> 90.7%, with initials 64.8% -> 66.5%).
-const WORD_WEIGHTS: [Weights; 2] = [
-    // Retuned with words from other splits in the group: 92.1% -> 92.3% (odd half) on its rows.
-    // Retuned for the model trained longer: 92.2% -> 92.5% (odd half) on its rows.
-    Weights { lm: 2.5, gram: 0.25, dict: 0.5, rime_rank: 2.0, not_rime: 4.0, ..Weights::NONE },
-    // Retuned for the larger model: 67.3% -> 67.9% on the odd half's reordered rows; trained
-    // longer, 68.2% -> 68.7%.
-    Weights { lm: 2.5, gram: 0.5, rime_rank: 1.0, not_rime: 16.0, ..Weights::NONE },
-];
+/// Share of a word's probability that comes from how often this user chose it, and how many
+/// choices of other words are assumed at the start, when little is known.
+const OWN_WEIGHT: f32 = 0.2;
+const OWN_START: f32 = 300.0;
+/// For single characters, how much choices made before for the same letters count, per ln(1 + how
+/// often). Which character is meant depends on the text before it more than on the last choice:
+/// 豆 once must not put 都 second for good.
+const PICK_CHAR: f32 = 1.6;
+/// ... where the last choice counts as this many more.
+const PICK_LAST: f32 = 3.0;
+/// A single character right after digits is nearly always one of these ("158" and then 页), whatever
+/// else the letters are mostly used for. Added to its score; choices made elsewhere do not count.
+const AFTER_DIGITS: f32 = 5.0;
+const MEASURES: &str = "年月日号点分秒时天周岁页个只条张本次位名元块毛角斤克吨米里级层楼栋间室章节集期届度倍台辆架把件套双对组班队排行列\
+    段句字首篇封部场盘局股种类样份杯瓶碗袋盒箱包批寸尺亩颗粒根支枝幅匹头口家座棵朵束串滴片路站线项步门科题例关笔桶壶听通遍趟回代世折成万千百亿多";
 /// Other splits of the letters (add_splits): only for input this short, read as at most this
 /// many whole syllables; words per split, and in all.
 const SPLIT_LETTERS: usize = 6;
@@ -419,7 +412,7 @@ impl Engine {
             (true, true) => Some((Gram::load(&gram_file)?, Words::load(&words_file)?)),
             _ => None,
         };
-        let lm = if paths.lm.exists() { Some(CharLM::load(&paths.lm)?) } else { None };
+        let lm = if paths.lm.exists() { Some(Llama::load(&paths.lm)?) } else { None };
         let shuang = reader.shuang_schema.as_ref().map(|id| rime.session(id)).transpose()?;
         let side = [rime.session(QUANPIN)?, rime.session(reader.schema(Mode::Shuangpin))?];
         let habit_file = paths.user.join("habit.txt");
@@ -452,7 +445,13 @@ impl Engine {
             history: String::new(),
             lm_state: None,
             lm_memo: None,
+            own_weight: OWN_WEIGHT,
+            pick_char: PICK_CHAR,
+            pick_last: PICK_LAST,
+            weighed: 0,
+            whole: 0,
             lm_on: true,
+            quiet: false,
             rerank_weight: RERANK_WEIGHT,
             rerank_max: RERANK_MAX,
             page_size: PAGE,
@@ -460,15 +459,15 @@ impl Engine {
             grammar,
             spans: HashMap::new(),
             splits: HashMap::new(),
-            pool_weights: POOL_WEIGHTS,
             pool_min_chars: POOL_MIN_CHARS,
             pool_on: true,
             pool_full: true,
             split_on: true,
             // In the decoder they crowd out better words: with initials 43.3% -> 42.9% (odd half).
             split_decode: false,
-            word_weights: WORD_WEIGHTS,
-            span_keep: 6,
+            // With 10, 40 and 64 (span_keep, beam, dec_keep) for 6, 24 and 32, sentences with initials
+            // 54.4% -> 57.4% (even half), for 5 to 9 ms more after a letter.
+            span_keep: 10,
             span_keep_char: 6,
             dec_keep: decode::KEEP,
             search: decode::SEARCH,
@@ -496,9 +495,10 @@ impl Engine {
             let syllables = pre.split([' ', '\'']).filter(|x| !x.is_empty()).count();
             // A spelled syllable has many characters, and they are cheap to keep.
             let keep = if syllables == 1 && !has_initial(&pre) { self.span_keep_char } else { self.span_keep };
-            let words: Vec<String> = self
-                .rime
-                .candidates(s, 2 * keep)
+            // "hizhe" has words for its h alone, "taiduan" has 态度: a sentence needs all the letters.
+            let mut all = self.rime.candidates(s, 2 * keep);
+            all.truncate(self.rime.whole(s, all.len()));
+            let words: Vec<String> = all
                 .into_iter()
                 .filter(|w| w.chars().count() == syllables && w.chars().all(|c| !c.is_ascii()))
                 .take(keep)
@@ -554,7 +554,7 @@ impl Engine {
         let run = self
             .list
             .iter()
-            .take(self.rerank_max)
+            .take(self.rerank_max.min(self.whole))
             .take_while(|c| matches!(c.source, Source::Rime(..)) && c.text.chars().count() == n)
             .count();
         let add: Vec<Candidate> = extra.into_iter().map(|text| Candidate { text, source: Source::Decoded }).collect();
@@ -576,7 +576,7 @@ impl Engine {
         let run = self
             .list
             .iter()
-            .take(self.rerank_max)
+            .take(self.rerank_max.min(self.whole))
             .take_while(|c| matches!(c.source, Source::Rime(..)) && c.text.chars().count() == n)
             .count();
         let input = self.input();
@@ -599,7 +599,9 @@ impl Engine {
             }
         }
         for (i, j) in need {
-            let mut w = self.words_for(&input[i..j]);
+            let span = self.span(&input[i..j]);
+            // Everything spelled out: "zhang" is no z and hang (其中行床 for 七张床).
+            let mut w = if abbreviated == 1 || span.spelled { span.words.clone() } else { vec![] };
             if self.split_on && self.split_decode {
                 w.extend(self.split_words(&input[i..j]));
             }
@@ -620,18 +622,18 @@ impl Engine {
         if pool.len() < 2 {
             return false;
         }
+        let four = abbreviated == 1 && n < 5;
+        let segments: Vec<(f32, f32)> = pool.iter().map(|p| gram::segment(gram, words, &context, &p.0)).collect();
         let t2 = t0.elapsed();
         let texts: Vec<String> = pool.iter().map(|p| p.0.clone()).collect();
         let lp = self.lm_scores(&texts.iter().map(|s| s.as_str()).collect::<Vec<_>>());
         let t3 = t0.elapsed();
-        let (gram, words) = self.grammar.as_ref().unwrap();
-        let w = if abbreviated == 1 && n < 5 { POOL_WEIGHTS_FOUR } else { self.pool_weights[abbreviated] };
+        let w = if four { SENTENCE_FOUR } else { SENTENCE };
         let mut scored: Vec<(f32, usize)> = vec![];
-        let lm_best = lp.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         for (k, (text, ri, di)) in pool.iter().enumerate() {
-            let (dict, g) = gram::segment(gram, words, &context, text);
+            let (dict, g) = segments[k];
             let f = Features { lm: lp[k], gram: g, dict, rime: *ri, dec: *di };
-            scored.push((w.key(&f, text.chars().count(), lm_best), k));
+            scored.push((w.key(&f), k));
             self.last_pool.push((text.clone(), f));
         }
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -672,8 +674,8 @@ impl Engine {
 
     /// log P(text | history) for each text, reusing prefixes scored since the history last changed.
     fn lm_scores(&mut self, texts: &[&str]) -> Vec<f32> {
-        /// About 4 KB each; past this the memo starts over.
-        const MEMO_MAX: usize = 4000;
+        /// About 17 KB each; past this the memo starts over.
+        const MEMO_MAX: usize = 3000;
         let Some(lm) = self.lm.as_ref() else { return vec![0.0; texts.len()] };
         let history = &self.history;
         let state = self.lm_state.get_or_insert_with(|| {
@@ -691,6 +693,17 @@ impl Engine {
         lm.score_memo(&mut self.lm_memo.as_mut().unwrap().1, texts)
     }
 
+    /// Mixes into `lp`, the model scores of the leading candidates, how often this user chose each
+    /// word before: anybody's own words come again. Single characters are weighed in `rerank`.
+    fn mix_own(&self, lp: &mut [f32]) {
+        for (c, l) in self.list.iter().zip(lp).filter(|(c, _)| c.text.chars().nth(1).is_some()) {
+            let own = self.picks.share(&c.text, OWN_START);
+            if own > 0.0 && self.own_weight > 0.0 {
+                let (a, b) = (*l + (1.0 - self.own_weight).ln(), (self.own_weight * own).ln());
+                *l = a.max(b) + (-(a - b).abs()).exp().ln_1p();
+            }
+        }
+    }
     /// Model scores for the leading candidates that compete with each other: the same
     /// length, so they read the same letters. Empty when there is nothing to choose between.
     fn scored_group(&mut self) -> Vec<f32> {
@@ -705,7 +718,7 @@ impl Engine {
             .iter()
             .take(self.rerank_max)
             .take_while(|c| match c.source {
-                Source::Rime(..) => c.text.chars().count() == n,
+                Source::Rime(_, i) => i < self.whole && c.text.chars().count() == n,
                 Source::Decoded => true,
                 _ => false,
             })
@@ -721,23 +734,42 @@ impl Engine {
         if !self.lm_on || self.locked {
             return;
         }
-        let lp = self.scored_group();
+        let mut lp = self.scored_group();
         if lp.len() < 2 {
             return;
+        }
+        if self.mode == Mode::Quanpin {
+            self.mix_own(&mut lp);
         }
         // With the grammar files: grammar and word frequency count too, as in `pool`.
         let mut keys: Vec<f32> = (0..lp.len()).map(|i| lp[i] - self.rerank_weight * ((i + 1) as f32).ln()).collect();
         self.last_pool.clear();
         if let Some((gram, words)) = self.grammar.as_ref().filter(|_| self.mode == Mode::Quanpin) {
-            let w = self.word_weights[self.abbreviated_input() as usize];
-            let lm_best = lp.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let w = WORD[self.abbreviated_input() as usize];
             for (i, k) in keys.iter_mut().enumerate() {
                 let (dict, g) = gram::segment(gram, words, &self.history, &self.list[i].text);
                 let rime = matches!(self.list[i].source, Source::Rime(..)).then_some(i);
                 let f = Features { lm: lp[i], gram: g, dict, rime, dec: None };
-                *k = w.key(&f, self.list[i].text.chars().count(), lm_best);
+                *k = w.key(&f);
                 self.last_pool.push((self.list[i].text.clone(), f));
             }
+        }
+        let one = self.list[0].text.chars().nth(1).is_none();
+        if one && self.history.ends_with(|c: char| c.is_ascii_digit()) {
+            for (k, c) in keys.iter_mut().zip(&self.list) {
+                if MEASURES.contains(c.text.as_str()) {
+                    *k += AFTER_DIGITS;
+                }
+            }
+            self.weighed = lp.len();
+        } else if self.pick_char > 0.0 && one {
+            for (i, (t, n)) in self.picks.get(&self.input()).into_iter().enumerate() {
+                if let Some(at) = self.list[..lp.len()].iter().position(|c| c.text == t) {
+                    let last = if i == 0 { self.pick_last } else { 0.0 };
+                    keys[at] += self.pick_char * (n as f32 + last).ln_1p();
+                }
+            }
+            self.weighed = lp.len();
         }
         let mut order: Vec<usize> = (0..lp.len()).collect();
         order.sort_by(|&a, &b| keys[b].total_cmp(&keys[a]));
@@ -769,6 +801,11 @@ impl Engine {
         self.lm.is_some()
     }
 
+    /// What the model reads before the candidates.
+    pub fn history(&self) -> &str {
+        &self.history
+    }
+
     /// Text that now sits before the cursor.
     pub fn remember(&mut self, text: &str) {
         self.history.push_str(text);
@@ -787,12 +824,22 @@ impl Engine {
         self.lm_state = None;
     }
 
-    /// Make the history exactly `ctx`, reading only what is new when it extends the old one.
+    /// Make the history `ctx`, or its end if that is long, reading only what is new when the old one
+    /// is part of it.
     pub fn set_context(&mut self, ctx: &str) {
-        match ctx.strip_prefix(self.history.as_str()) {
-            Some(rest) => {
-                let rest = rest.to_owned();
-                self.remember(&rest);
+        let known = match ctx.rfind(self.history.as_str()) {
+            _ if self.history.is_empty() => None,
+            Some(0) => Some(0),
+            // The old history is the end of a longer text already.
+            Some(at) if self.history.chars().count() >= HISTORY_KEEP => Some(at),
+            _ => None,
+        };
+        match known {
+            Some(at) => {
+                let rest = ctx[at + self.history.len()..].to_owned();
+                if !rest.is_empty() {
+                    self.remember(&rest);
+                }
             }
             None => {
                 self.forget();
@@ -974,6 +1021,10 @@ impl Engine {
     }
 
     fn fill(&mut self, max: usize) {
+        if self.quiet {
+            self.list = vec![];
+            return;
+        }
         if let Some(raw) = &self.latin {
             let key = raw.to_ascii_lowercase();
             let mut texts = vec![raw.clone()];
@@ -995,7 +1046,15 @@ impl Engine {
             .enumerate()
             .map(|(i, text)| Candidate { text, source: Source::Rime(mode, i) })
             .collect();
+        if !self.locked {
+            let s = self.session(mode);
+            self.whole = match self.rime.whole(s, self.list.len().min(self.rerank_max)) {
+                0 => usize::MAX,
+                n => n,
+            };
+        }
         self.add_splits();
+        self.weighed = 0;
         if !self.pool() {
             self.rerank();
         }
@@ -1033,11 +1092,13 @@ impl Engine {
         }
     }
 
-    /// What the user last chose for exactly these letters goes first; an older choice made more
-    /// than once stays second.
+    /// The word the user last chose for exactly these letters goes first; an older choice made more
+    /// than once stays second. Characters that `rerank` has weighed already keep their place.
     fn apply_picks(&mut self) {
         let input = self.input();
-        let picks: Vec<(String, u32)> = self.picks.get(&input).into_iter().map(|(t, c)| (t.to_string(), c)).collect();
+        let weighed = &self.list[..self.weighed.min(self.list.len())];
+        let done = |t: &str| t.chars().nth(1).is_none() && weighed.iter().any(|c| c.text == t);
+        let picks: Vec<(String, u32)> = self.picks.get(&input).into_iter().filter(|p| !done(p.0)).map(|(t, c)| (t.to_string(), c)).collect();
         if let Some((t, _)) = picks.first() {
             self.offer(0, t.clone(), Source::Decoded);
         }

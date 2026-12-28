@@ -122,6 +122,9 @@ struct Api {
     // delete_candidate_on_current_page, get_state_label_abbreviated
     _later: [Unused; 11],
     set_input: unsafe extern "C" fn(SessionId, *const c_char) -> c_int,
+    // get_{shared_data,user_data,prebuilt_data,staging,sync}_dir_s
+    _dirs: [Unused; 5],
+    highlight_candidate: unsafe extern "C" fn(SessionId, usize) -> c_int,
 }
 
 pub struct Rime {
@@ -279,6 +282,46 @@ impl Rime {    pub fn load(dll: &Path, shared: &Path, user: &Path, build: &Path)
             ((*self.api).free_context)(&mut c);
             r
         }
+    }
+
+    /// How many of the first `n` candidates read all of the letters. rime lists those that read
+    /// more first, so "taiduan" has 太短 and then 态度, which leaves "an" for later.
+    pub fn whole(&self, s: SessionId, n: usize) -> usize {
+        let reads_all = |i: usize| unsafe {
+            // data_size counts the bytes after the data_size field itself.
+            let have = (*self.api).data_size as usize + std::mem::size_of::<c_int>();
+            if have >= std::mem::size_of::<Api>() {
+                ((*self.api).highlight_candidate)(s, i);
+            }
+            let mut c: Context = std::mem::zeroed();
+            c.data_size = (std::mem::size_of::<Context>() - std::mem::size_of::<c_int>()) as c_int;
+            if ((*self.api).get_context)(s, &mut c) == 0 {
+                return false;
+            }
+            // What is highlighted ends here in the preedit; letters not read follow.
+            let all = c.composition.sel_end.max(0) as usize == text(c.composition.preedit).len();
+            ((*self.api).free_context)(&mut c);
+            all
+        };
+        if n == 0 {
+            return 0;
+        }
+        if reads_all(n - 1) {
+            reads_all(0);
+            return n;
+        }
+        // The first that does not is in low..=high.
+        let (mut low, mut high) = (0, n - 1);
+        while low < high {
+            let mid = (low + high) / 2;
+            if reads_all(mid) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        reads_all(0);
+        low
     }
 
     pub fn candidates(&self, s: SessionId, max: usize) -> Vec<String> {

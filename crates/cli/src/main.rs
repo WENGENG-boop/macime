@@ -35,7 +35,9 @@ fn scratch(name: &str) -> Paths {
 }
 
 fn rows(kind: &str) -> Vec<Vec<String>> {
-    let f = root().join(format!("data/bench/{kind}.tsv"));
+    // MACIME_BENCH: another folder, for test sets that must not stay with the project.
+    let dir = std::env::var_os("MACIME_BENCH").map_or(root().join("data/bench"), PathBuf::from);
+    let f = dir.join(format!("{kind}.tsv"));
     std::fs::read_to_string(&f)
         .unwrap_or_else(|e| panic!("{}: {e}", f.display()))
         .lines()
@@ -168,18 +170,37 @@ fn dump(schema: &str, kind: &str, scheme: &str, k: usize, out: &str) -> Result<(
     std::fs::write(out, text).map_err(|e| e.to_string())
 }
 
-/// Scores from the Rust model, to check them against tools/export_lm.py, and its speed.
+/// Scores of the model for candidates after some text, to check against tools/evil.py, and how
+/// long they take.
 fn lmscore(ctx: &str, cands: &[&str]) -> Result<(), String> {
     let t = Instant::now();
-    let m = engine::charlm::CharLM::load(&root().join("data/lm/charlm.bin"))?;
-    println!("loaded in {:.0}ms", t.elapsed().as_secs_f64() * 1e3);
+    let m = engine::llama::Llama::load(&Paths::project(&root()).lm)?;
+    println!("loaded in {:?}", t.elapsed());
+    let t = Instant::now();
     let mut s = m.start();
     m.feed(&mut s, ctx);
-    let t = Instant::now();
-    let v = m.score(&s, cands);
-    let ms = t.elapsed().as_secs_f64() * 1e3;
-    let shown: Vec<String> = cands.iter().zip(&v).map(|(c, x)| format!("{c}={x:.4}")).collect();
-    println!("{ctx:?} {} in {ms:.1}ms", shown.join(" "));
+    println!("read {} characters in {:?}", ctx.chars().count(), t.elapsed());
+    for _ in 0..3 {
+        let t = Instant::now();
+        let lp = m.score(&s, cands);
+        let took = t.elapsed();
+        let list: Vec<String> = cands.iter().zip(&lp).map(|(c, l)| format!("{c}={l:.4}")).collect();
+        println!("{} in {took:?}", list.join(" "));
+    }
+    Ok(())
+}
+
+/// The size of the sentence decoder, for experiments.
+fn decoder_size(e: &mut Engine) -> Result<(), String> {
+    // MACIME_DECODE=<words per stretch>,<beam>[,<sentences>]: decoder size, for experiments.
+    if let Some((k, b)) = std::env::var("MACIME_DECODE").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.to_string(), b.to_string()))) {
+        e.span_keep = k.parse().map_err(|_| "MACIME_DECODE")?;
+        let (b, keep) = b.split_once(',').unwrap_or((b.as_str(), ""));
+        e.beam = b.parse().map_err(|_| "MACIME_DECODE")?;
+        if !keep.is_empty() {
+            e.dec_keep = keep.parse().map_err(|_| "MACIME_DECODE")?;
+        }
+    }
     Ok(())
 }
 
@@ -196,8 +217,13 @@ fn eflow(kind: &str, scheme: &str, half: &str, schema: &str, max: usize) -> Resu
     e.rerank_max = max;
     // MACIME_LIMIT: stop after this many rows, to compare with slower experiments on the same rows.
     let limit: usize = std::env::var("MACIME_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+    // MACIME_SHARD=<i>/<n>: only the i-th of every n sentences (of the half), to run parts side by side.
+    let (shard, shards) = std::env::var("MACIME_SHARD")
+        .ok()
+        .and_then(|v| v.split_once('/').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))))
+        .unwrap_or((0, 1));
     if !e.has_lm() {
-        return Err("no data/lm/charlm.bin".into());
+        return Err("no data/lm/evil-1.q8_0.gguf".into());
     }
     e.set_habit(Habit::default());
     // MACIME_ENGINE=1: also count the engine's own final order (model on, sentence decoder in).
@@ -229,15 +255,7 @@ fn eflow(kind: &str, scheme: &str, half: &str, schema: &str, max: usize) -> Resu
         let p: Vec<f64> = v.split(',').map(|x| x.parse().map_err(|_| "MACIME_SEARCH")).collect::<Result<_, _>>()?;
         e.search = engine::decode::Search { dict: p[0], gram: p[1], per_word: p[2] };
     }
-    // MACIME_DECODE=<words per stretch>,<beam>[,<sentences>]: decoder size, for experiments.
-    if let Some((k, b)) = std::env::var("MACIME_DECODE").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.to_string(), b.to_string()))) {
-        e.span_keep = k.parse().map_err(|_| "MACIME_DECODE")?;
-        let (b, keep) = b.split_once(',').unwrap_or((b.as_str(), ""));
-        e.beam = b.parse().map_err(|_| "MACIME_DECODE")?;
-        if !keep.is_empty() {
-            e.dec_keep = keep.parse().map_err(|_| "MACIME_DECODE")?;
-        }
-    }
+    decoder_size(&mut e)?;
     let mut feats_out = std::env::var("MACIME_FEATS").ok().map(|p| std::fs::File::create(p).map_err(|e| e.to_string())).transpose()?;
     let mut eng_hits = [0usize; 3];
     // MACIME_COMMIT=1: commit each target through the engine, so rime also sees the words before
@@ -261,6 +279,9 @@ fn eflow(kind: &str, scheme: &str, half: &str, schema: &str, max: usize) -> Resu
         if (half == "even" && sentence % 2 == 1) || (half == "odd" && sentence % 2 == 0) {
             continue;
         }
+        if (sentence / 2) % shards != shard {
+            continue;
+        }
         if n >= limit {
             break;
         }
@@ -270,7 +291,10 @@ fn eflow(kind: &str, scheme: &str, half: &str, schema: &str, max: usize) -> Resu
         e.set_habit(Habit::default());
         e.reset();
         e.set_context(&r[0]);
-        for c in r[col].chars() {
+        // The order after the last letter does not depend on those before it: rank only once.
+        let last = r[col].chars().count() - 1;
+        for (i, c) in r[col].chars().enumerate() {
+            e.quiet = i < last;
             e.key(Key::Char(c));
         }
         if engine {
@@ -323,6 +347,8 @@ fn eflow(kind: &str, scheme: &str, half: &str, schema: &str, max: usize) -> Resu
     if engine {
         let pc = |x: usize| 100.0 * x as f64 / n as f64;
         println!("  engine order: top1 {:.1}%  top3 {:.1}%  page1 {:.1}%", pc(eng_hits[0]), pc(eng_hits[1]), pc(eng_hits[2]));
+        // For adding up shards.
+        println!("counts\t{kind}\t{scheme}\t{half}\t{n}\t{}\t{}\t{}", eng_hits[0], eng_hits[1], eng_hits[2]);
         return Ok(());
     }
     for (wi, w) in WEIGHTS.iter().enumerate() {
@@ -331,6 +357,76 @@ fn eflow(kind: &str, scheme: &str, half: &str, schema: &str, max: usize) -> Resu
         println!("  weight {label:>5}: top1 {:.1}%  top3 {:.1}%  page1 {:.1}%", pc(hits[wi][0]), pc(hits[wi][1]), pc(hits[wi][2]));
     }
     println!("  fixed at 2.0: {}\n  broken at 2.0: {}", fixed.join("  "), broke.join("  "));
+    Ok(())
+}
+
+/// The user's own choices once more, in order and from nothing learned: how often would each have
+/// been first? Prints counts only. Reads the file; what is learned meanwhile goes to a scratch folder.
+/// MACIME_OWN, MACIME_PICK, MACIME_LAST: other values for the engine's own_weight, pick_char and pick_last.
+fn replay(file: &str) -> Result<(), String> {
+    let set = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+    let p = scratch(&format!("replay{}", std::env::var("MACIME_TAG").unwrap_or_default()));
+    // Our own scratch copy of an earlier run.
+    let _ = std::fs::remove_file(p.user.join("picks.txt"));
+    let _ = std::fs::remove_dir_all(p.user.join("macime.userdb"));
+    let mut e = Engine::new(&p, None)?;
+    if let Some(x) = set("MACIME_OWN") {
+        e.own_weight = x;
+    }
+    if let Some(x) = set("MACIME_PICK") {
+        e.pick_char = x;
+    }
+    if let Some(x) = set("MACIME_LAST") {
+        e.pick_last = x;
+    }
+    let raw = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let (mut n, mut hits) = (0, [0; 3]);
+    let mut one = (0, 0);
+    for l in raw.lines() {
+        // A third column: other letters to test the word with, before it is chosen for the first ones.
+        let f: Vec<&str> = l.split('\t').collect();
+        let [letters, text, ref test @ ..] = f[..] else { continue };
+        let test = test.first().copied().unwrap_or(letters);
+        for typed in [test, letters] {
+            e.reset();
+            let last = typed.chars().count().max(1) - 1;
+            for (i, c) in typed.chars().enumerate() {
+                e.quiet = i < last;
+                e.key(Key::Char(c));
+            }
+            if typed == test && !test.is_empty() {
+                let at = e.list_texts().iter().position(|t| t == text);
+                n += 1;
+                if text.chars().count() == 1 {
+                    one = (one.0 + 1, one.1 + (at == Some(0)) as usize);
+                    if at != Some(0) && std::env::var_os("MACIME_SHOW").is_some() {
+                        let first: String = e.list_texts().into_iter().take(3).collect::<Vec<_>>().join("");
+                        println!("{typed} {text} at {at:?}, first {first}, after {}", e.history());
+                    }
+                }
+                for (h, k) in hits.iter_mut().zip([1, 3, 9]) {
+                    *h += at.is_some_and(|i| i < k) as usize;
+                }
+                if test == letters {
+                    break;
+                }
+            }
+        }
+        let out = e.commit_text(text);
+        e.remember(if out.is_empty() { text } else { &out });
+    }
+    let pc = |x: usize| 100.0 * x as f64 / n as f64;
+    println!(
+        "replay own {} pick {} last {}: n={n} top1 {:.1}% top3 {:.1}% page1 {:.1}%; single characters {} of {}",
+        e.own_weight,
+        e.pick_char,
+        e.pick_last,
+        pc(hits[0]),
+        pc(hits[1]),
+        pc(hits[2]),
+        one.1,
+        one.0
+    );
     Ok(())
 }
 
@@ -509,11 +605,40 @@ fn show(e: &Engine) -> String {
     format!("{}  ({})\r\n{}", e.preedit().0, e.describe(), list.join(""))
 }
 
+/// How long the list takes after every letter, over `n` rows spread through a benchmark.
+fn speed(kind: &str, scheme: &str, n: usize) -> Result<(), String> {
+    let col = column(scheme);
+    let mut e = Engine::new_with(&scratch(&format!("speed{}", std::env::var("MACIME_TAG").unwrap_or_default())), None, "mi_bench_ms")?;
+    decoder_size(&mut e)?;
+    let all = rows(kind);
+    let (mut took, mut before) = (vec![], vec![]);
+    for r in all.iter().step_by((all.len() / n).max(1)).take(n) {
+        e.reset();
+        let t = Instant::now();
+        e.set_context(&r[0]);
+        before.push(t.elapsed().as_secs_f64() * 1e3);
+        for c in r[col].chars() {
+            let t = Instant::now();
+            e.key(Key::Char(c));
+            took.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    for (what, v) in [("key", &mut took), ("context", &mut before)] {
+        v.sort_by(|a, b| a.total_cmp(b));
+        let at = |p: f64| v[((v.len() - 1) as f64 * p) as usize];
+        println!("{kind} {scheme} {what}: n={} median {:.1} ms, 90% {:.1}, 99% {:.1}, most {:.1}", v.len(), at(0.5), at(0.9), at(0.99), at(1.0));
+    }
+    Ok(())
+}
+
 fn keys(args: &[String]) -> Result<(), String> {
     let mut e = Engine::new(&scratch("keys"), None)?;
     e.set_habit(Habit::default());
     for a in args {
         e.reset();
+        // "看到158:ye": the letters after this text.
+        let (before, a) = a.split_once(':').unwrap_or(("", a));
+        e.set_context(before);
         let mut out = String::new();
         for c in a.chars() {
             let r = e.key(match c {
@@ -598,6 +723,24 @@ fn main() {
         ["english"] => english(engine::detect::ABBREV),
         ["english", w] => english(w.parse().unwrap()),
         ["lmscore", ctx, cands @ ..] => lmscore(ctx, cands),
+        // The first choice for each line of letters in a file, with nothing before it.
+        ["first", file] => (|| -> Result<(), String> {
+            let mut e = Engine::new_with(&scratch(&format!("first{}", std::env::var("MACIME_TAG").unwrap_or_default())), None, "mi_bench_ms")?;
+            for l in std::fs::read_to_string(file).map_err(|e| e.to_string())?.lines() {
+                e.restart_sessions()?;
+                e.set_context("");
+                e.set_habit(Habit::default());
+                let last = l.len() - 1;
+                for (i, c) in l.chars().enumerate() {
+                    e.quiet = i < last;
+                    e.key(Key::Char(c));
+                }
+                println!("{}", e.list_texts().into_iter().next().unwrap_or_default());
+            }
+            Ok(())
+        })(),
+        ["speed", kind, scheme, n] => speed(kind, scheme, n.parse().unwrap_or(50)),
+        // Model scores of words (one per line in a file) with nothing before them.
         // The decoder's words for each stretch of letters, one line each.
         ["span-words", letters @ ..] => (|| -> Result<(), String> {
             let mut e = Engine::new_with(&scratch("spans"), None, "mi_bench_ms")?;
@@ -618,6 +761,7 @@ fn main() {
         }
         ["spans", kind, scheme, out, shard, shards] => spans(kind, scheme, out, shard.parse().unwrap(), shards.parse().unwrap()),
         ["stats"] => stats(),
+        ["replay", file] => replay(file),
         ["detect"] => detect(),
         ["keys", ..] => keys(&a[1..]),
         ["try"] | [] => interactive(None),

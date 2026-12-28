@@ -65,6 +65,13 @@ en.FinishedLabel=macime is installed. Press Win + Space and pick “macime 拼�
 zh.FinishedLabelNoIcons=macime 已经装好。按 Win + 空格，选“macime 拼音”就能用。
 en.FinishedLabelNoIcons=macime is installed. Press Win + Space and pick “macime 拼音”.
 
+#ifndef Small
+[InstallDelete]
+; Models have other names from time to time; the ones before would stay for good.
+Type: files; Name: "{app}\data\lm\*"
+Type: files; Name: "{app}\data\en\*"
+#endif
+
 [Files]
 #ifndef Small
 Source: "{#Stage}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs; BeforeInstall: MakeRoom

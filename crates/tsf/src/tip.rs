@@ -70,6 +70,12 @@ fn down(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(vk.0 as i32) < 0 }
 }
 
+/// Is Shift pressed along with Ctrl, Alt or Win? Windows keeps the S of Win+Shift+S (a screenshot) to
+/// itself, so that Shift would look as if it had been tapped alone.
+fn with_shift() -> bool {
+    [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(down)
+}
+
 /// Keys that type punctuation on a US layout.
 fn is_punct(vk: u16) -> bool {
     matches!(vk, 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
@@ -282,6 +288,13 @@ impl Tip_Impl {
     }
 
     fn key_down(&self, ctx: &ITfContext, vk: u16, ch: u32) -> Result<BOOL> {
+        if !self.composing.get() && (0x41..=0x5A).contains(&vk) {
+            // A new word: which one is meant depends on what is before it ("158" and then 页).
+            let text = self.line.try_borrow().map(|l| l.text().to_string());
+            if let Ok(text) = text {
+                self.call(Request::Before { text });
+            }
+        }
         let reply = self.call(Request::Key { vk, ch });
         let reply = match reply {
             Some(r) => r,
@@ -308,7 +321,7 @@ impl Tip_Impl {
         if let Ok(mut l) = self.line.try_borrow_mut() {
             l.key_up();
         }
-        if !(vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0) || !self.shift_alone.replace(false) {
+        if !(vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0) || !self.shift_alone.replace(false) || with_shift() {
             if self.ascii.get() {
                 self.english_key_up(ctx, vk);
             }
@@ -868,7 +881,7 @@ impl ITfKeyEventSink_Impl for Tip_Impl {
             let vk = wparam.0 as u16;
             crate::trace(format_args!("test down {} ctx {} ascii {}", kind(vk), ctx.is_some(), self.ascii.get()));
             if vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0 {
-                self.shift_alone.set(true);
+                self.shift_alone.set(!with_shift());
                 return Ok(FALSE);
             }
             self.shift_alone.set(false);
@@ -882,7 +895,7 @@ impl ITfKeyEventSink_Impl for Tip_Impl {
         guard(FALSE, || {
             let vk = wparam.0 as u16;
             if vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0 {
-                self.shift_alone.set(true);
+                self.shift_alone.set(!with_shift());
                 return Ok(FALSE);
             }
             self.shift_alone.set(false);

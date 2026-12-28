@@ -158,6 +158,8 @@ static TYPED: AtomicIsize = AtomicIsize::new(0);
 static TO: AtomicIsize = AtomicIsize::new(0);
 static MESSAGE: AtomicU32 = AtomicU32::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// See shift_combined.
+static COMBINED: AtomicBool = AtomicBool::new(false);
 /// Modifiers the user still holds but which we let go for the programs.
 static LIFTED: AtomicU32 = AtomicU32::new(0);
 
@@ -254,6 +256,23 @@ pub fn set_typed(window: Option<HWND>) {
     TYPED.store(window.map_or(0, |w| w.0 as isize), Relaxed);
 }
 
+/// Is Shift, or was it when last pressed, part of a combination, such as Win+Shift+S for a
+/// screenshot? Programs do not see the S, and our DLL in them takes Shift for tapped alone.
+pub fn shift_combined() -> bool {
+    COMBINED.load(Relaxed) || mods_down() & !SHIFT != 0
+}
+
+/// `vk` goes down: keep shift_combined() up to date.
+fn note_shift(vk: u16) {
+    if modifier(vk) != SHIFT {
+        if is_down(VK_SHIFT.0) {
+            COMBINED.store(true, Relaxed);
+        }
+    } else if !is_down(vk) {
+        COMBINED.store(mods_down() & !SHIFT != 0, Relaxed);
+    }
+}
+
 /// The user pressed a key that is not ours.
 fn note(vk: u16) {
     if !BUSY.load(Relaxed) {
@@ -323,6 +342,9 @@ unsafe fn run() {
 unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+        if k.dwExtraInfo != MARK && k.flags.0 & LLKHF_UP.0 == 0 {
+            note_shift(k.vkCode as u16);
+        }
         if k.dwExtraInfo != MARK && keep(k.vkCode as u16, k.flags.0 & LLKHF_UP.0 == 0) {
             return LRESULT(1);
         }

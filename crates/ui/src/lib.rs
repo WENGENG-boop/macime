@@ -590,9 +590,10 @@ impl Ink {
 /// and must not move about because of that when it is near the right edge of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
-    /// Start of the word, as the bar takes it, and the top of its line.
+    /// Start of the word, as the bar takes it, and its line.
     left: i32,
-    top: i32,
+    pub top: i32,
+    pub bottom: i32,
     /// What the program reported last.
     seen: i32,
     /// Left edge of the bar.
@@ -601,9 +602,13 @@ pub struct Place {
 
 impl Place {
     /// For a bar `width` wide. `usual` is kept free from the start, for the letters to come. `old` is
-    /// where the bar was for the same word.
-    pub fn next(old: Option<Place>, caret: RECT, width: i32, usual: i32, work: RECT) -> Place {
-        let same = old.filter(|p| p.top == caret.top);
+    /// where the bar was for the same word, `scale` that of the screen.
+    pub fn next(old: Option<Place>, caret: RECT, width: i32, usual: i32, work: RECT, scale: f32) -> Place {
+        // WeChat gives its caret a height of 1 and puts it 10 points higher from the second letter on.
+        // Less than a line up or down is no other line: the bar does not follow.
+        let high = caret.bottom - caret.top;
+        let line = if high as f32 > 4.0 * scale { high as f32 } else { 20.0 * scale };
+        let same = old.filter(|p| ((p.top - caret.top).abs() as f32) < line * 0.6);
         // The bar stays although the program reports another place on the same line. To the left: the
         // text box scrolled, or the word now goes on in the next line and this is the start of that.
         // A little to the right with each letter: Qt, and so WeChat, tell where the caret is.
@@ -615,7 +620,8 @@ impl Place {
             // Once it had to go to the left it does not come back.
             x = x.min(p.x);
         }
-        Place { left, top: caret.top, seen: caret.left, x }
+        let (top, bottom) = same.map_or((caret.top, caret.bottom), |p| (p.top, p.bottom));
+        Place { left, top, bottom, seen: caret.left, x }
     }
 }
 
@@ -630,7 +636,7 @@ mod place_tests {
         let mut old = None;
         word.iter()
             .map(|&(left, top, width)| {
-                let p = Place::next(old, RECT { left, top, right: left + 9, bottom: top + 30 }, width, 600, WORK);
+                let p = Place::next(old, RECT { left, top, right: left + 9, bottom: top + 30 }, width, 600, WORK, 1.0);
                 old = Some(p);
                 p.x
             })
@@ -655,6 +661,28 @@ mod place_tests {
         assert_eq!(edges(&[(500, 5, 300), (560, 5, 300)]), [500, 560]);
         // Wider than the screen.
         assert_eq!(edges(&[(1700, 5, 2400)]), [0]);
+    }
+
+    /// Left edge and line of the bar for carets one pixel high, on a screen at `scale`.
+    fn flat(scale: f32, word: &[(i32, i32)]) -> Vec<(i32, i32)> {
+        let mut old = None;
+        word.iter()
+            .map(|&(left, top)| {
+                let p = Place::next(old, RECT { left, top, right: left + 4, bottom: top + 1 }, 300, 600, RECT { right: 2880, bottom: 1800, ..WORK }, scale);
+                old = Some(p);
+                (p.x, p.bottom)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn does_not_jump_up_in_wechat() {
+        // Measured in WeChat 4.2 at 200 %: the caret goes 20 pixels up with the second letter.
+        assert_eq!(flat(2.0, &[(724, 1591), (742, 1571), (760, 1571)]), [(724, 1592); 3]);
+        assert_eq!(flat(1.0, &[(362, 795), (371, 785)]), [(362, 796); 2]);
+        // The next line, up or down, is followed.
+        assert_eq!(flat(2.0, &[(2000, 1571), (700, 1615)]), [(2000, 1572), (700, 1616)]);
+        assert_eq!(flat(2.0, &[(724, 1660), (742, 1571)]), [(724, 1661), (742, 1572)]);
     }
 }
 

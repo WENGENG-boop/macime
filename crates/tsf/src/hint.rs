@@ -143,6 +143,11 @@ impl Line {
         moved
     }
 
+    /// What we know to be before the caret in this line.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     pub fn typed(&self) -> &str {
         &self.text[self.text.trim_end_matches(is_typed).len()..]
     }

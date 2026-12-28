@@ -74,21 +74,33 @@ Invoke-Step 'files' {
     # /MIR: nothing of an earlier release stays. The sources of the dictionaries stay at home, the
     # compiled ones go.
     robocopy "$From\data\shared" "$stage\data\shared" /MIR /XD cn_dicts /XF rime_ice.dict.yaml 'mi_bench_*' /NJH /NJS /NDL /NFL /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw 'could not copy data\shared' }
     robocopy "$From\data\user\build" "$stage\data\build" /MIR /XF 'mi_bench_*' /NJH /NJS /NDL /NFL /NP | Out-Null
-    robocopy "$From\data\lm" "$stage\data\lm" charlm.bin /NJH /NJS /NDL /NFL /NP | Out-Null
-    robocopy "$From\data\en" "$stage\data\en" predict.bin /NJH /NJS /NDL /NFL /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw 'could not copy the data' }
+    if ($LASTEXITCODE -ge 8) { throw 'could not copy data\user\build' }
+    # The models. Copy-Item stops if one is not there; robocopy would not say so.
+    foreach ($f in 'lm\evil-1.q8_0.gguf', 'en\predict.bin') {
+        $to = Split-Path -Parent "$stage\data\$f"
+        if (Test-Path $to) { Remove-Item $to -Recurse -Force }
+        New-Item -ItemType Directory $to | Out-Null
+        Copy-Item "$From\data\$f" $to
+    }
     foreach ($f in 'macime_tsf.dll', 'macime-server.exe', 'macime-settings.exe') { Copy-Item "$built\$f" $stage -Force }
     Copy-Item "$From\third_party\librime\dist\lib\rime.dll" $stage -Force
     Copy-Item "$PSScriptRoot\licenses\*" "$stage\licenses" -Force
     Copy-Item "$From\data\shared\LICENSE-rime-ice.txt" "$stage\licenses\GPL-3.0.txt" -Force
+    Copy-Item "$From\third_party\evil-1\LICENSE" "$stage\licenses\CC-BY-SA-4.0.txt" -Force
 }
 
 Invoke-Step 'does it type, for a new user?' {
     $env:MACIME_ROOT = $stage
-    try { $said = & "$built\cli.exe" keys jintian | Out-String } finally { Remove-Item Env:MACIME_ROOT }
-    # The first candidate; compared by number because the console may not show Chinese.
-    if ($LASTEXITCODE -or $said -notmatch '\[1 \S+\]') { throw "the files to be installed do not work: $said" }
+    try {
+        $said = & "$built\cli.exe" keys jintian | Out-String
+        # The first candidate; compared by number because the console may not show Chinese.
+        if ($LASTEXITCODE -or $said -notmatch '\[1 \S+\]') { throw "the files to be installed do not work: $said" }
+        # Without its model the engine still types, only worse: ask for the model itself.
+        $said = & "$built\cli.exe" lmscore 1 2 3 | Out-String
+        if ($LASTEXITCODE -or $said -notmatch '2=-?\d') { throw "the model does not load: $said" }
+    } finally { Remove-Item Env:MACIME_ROOT }
     # What cli learned from that. It must not go to anybody, nor into the name below.
     Remove-Item "$stage\data\bench" -Recurse -Force -ErrorAction SilentlyContinue
 }

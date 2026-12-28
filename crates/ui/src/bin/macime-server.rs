@@ -229,6 +229,13 @@ impl Server {
                     }
                 }
             }
+            Request::Before { text } => {
+                let _ = job.reply.send(reply);
+                if !self.engine.composing() {
+                    self.engine.set_context(&text);
+                }
+                return;
+            }
             Request::Caret { left, top, right, bottom } => {
                 self.caret = Some(RECT { left, top, right, bottom });
                 self.unplaced = false;
@@ -242,11 +249,11 @@ impl Server {
                 self.engine.reset();
             }
             Request::Shift => {
-                reply.handled = self.settings.shift;
-                if self.settings.shift {
+                reply.handled = self.settings.shift && !hotkey::shift_combined();
+                if reply.handled {
                     self.hide_hint();
                 }
-                if self.settings.shift {
+                if reply.handled {
                     if self.engine.composing() {
                         reply.commit = self.engine.input();
                     }
@@ -867,9 +874,9 @@ impl Server {
             let (_, mut work) = ui::screen(POINT { x: caret.left, y: caret.bottom });
             // Not right at the edge of the screen.
             work.right -= (8.0 * scale) as i32;
-            let place = Place::next(self.place, caret, img.width as i32 - 2 * img.margin, self.usual.2, work);
+            let place = Place::next(self.place, caret, img.width as i32 - 2 * img.margin, self.usual.2, work, scale_at(caret));
             self.place = Some(place);
-            let _ = self.popup.show_at(&img, caret, place.x);
+            let _ = self.popup.show_at(&img, RECT { top: place.top, bottom: place.bottom, ..caret }, place.x);
         }
     }
 }

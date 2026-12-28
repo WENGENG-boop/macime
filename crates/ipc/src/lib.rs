@@ -42,6 +42,10 @@ pub fn class(name: &str) -> String {
 pub enum Request {
     /// A key the text service has taken. `ch` is the character it types, 0 if none.
     Key { vk: u16, ch: u32 },
+    /// The text before the caret in this line as far as we saw it typed, sent before the first letter
+    /// of a composition: digits, deletions and Enter go to the application and not through here.
+    /// It only decides which words come first, stays in memory and is never written down.
+    Before { text: String },
     /// Where the composition sits on screen, in physical pixels.
     Caret { left: i32, top: i32, right: i32, bottom: i32 },
     /// Switch between Chinese and plain letters: commit what is typed as plain letters.
@@ -98,6 +102,7 @@ impl Request {
     pub fn encode(&self) -> String {
         match self {
             Request::Key { vk, ch } => format!("K\t{vk}\t{ch}"),
+            Request::Before { text } => format!("B\t{}", clean(text)),
             Request::Caret { left, top, right, bottom } => format!("C\t{left}\t{top}\t{right}\t{bottom}"),
             Request::Toggle => "T".into(),
             Request::Shift => "S".into(),
@@ -132,6 +137,9 @@ impl Request {
         }
         if let Some((send, text)) = s.strip_prefix("L\t").and_then(|r| r.split_once('\t')) {
             return Some(Request::Translate { send: send == "1", text: text.to_owned() });
+        }
+        if let Some(text) = s.strip_prefix("B\t") {
+            return Some(Request::Before { text: text.to_owned() });
         }
         let f: Vec<&str> = s.split('\t').collect();
         Some(match f[..] {
@@ -172,7 +180,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        for r in [Request::Key { vk: 0x41, ch: 'a' as u32 }, Request::Caret { left: -5, top: 2, right: 3, bottom: 40 }, Request::Toggle, Request::Shift, Request::Settings, Request::Mode { ascii: true, left: -9, top: 1, right: 2, bottom: 3 }, Request::Reset, Request::NoHint, Request::CanTranslate, Request::StopTranslate, Request::Translate { send: true, text: "明天见 ok".into() }, Request::Context { start: true, arrow: true, left: 1, top: -2, right: 3, bottom: 4, text: "I said\nhi to".into() }] {
+        for r in [Request::Key { vk: 0x41, ch: 'a' as u32 }, Request::Before { text: "看到158".into() }, Request::Before { text: String::new() }, Request::Caret { left: -5, top: 2, right: 3, bottom: 40 }, Request::Toggle, Request::Shift, Request::Settings, Request::Mode { ascii: true, left: -9, top: 1, right: 2, bottom: 3 }, Request::Reset, Request::NoHint, Request::CanTranslate, Request::StopTranslate, Request::Translate { send: true, text: "明天见 ok".into() }, Request::Context { start: true, arrow: true, left: 1, top: -2, right: 3, bottom: 4, text: "I said\nhi to".into() }] {
             assert_eq!(Request::decode(&r.encode()), Some(r));
         }
         let r = Reply { handled: true, composing: false, commit: "你好\tok".into(), preedit: "".into() };
