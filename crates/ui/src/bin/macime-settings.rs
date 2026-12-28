@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use ui::settings::{self, Settings, PAGES};
 use ui::translate::{self, Service};
 use ui::hotkey::{self, Hotkey};
+use ui::update::{self, News, Ready, Release, VERSION};
 use ui::voice::{self, Voice};
 use ui::{color, Renderer, Theme};
 use windows::core::*;
@@ -25,6 +26,7 @@ use windows::Win32::UI::Controls::EM_LIMITTEXT;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WIDTH: f32 = 760.0;
@@ -32,7 +34,12 @@ const HEIGHT: f32 = 600.0;
 const SIDE: f32 = 190.0;
 const PAD: f32 = 24.0;
 const ROW: f32 = 52.0;
-const TABS: [&str; 6] = ["外观", "输入", "翻译", "语音", "统计", "关于"];
+const TABS: [&str; 7] = ["外观", "输入", "翻译", "语音", "统计", "关于", "上手"];
+/// From the top of the window down.
+const ORDER: [usize; 7] = [6, 0, 1, 2, 3, 4, 5];
+const ABOUT: usize = 5;
+/// Opened by the installer: what to do first.
+const START: usize = 6;
 /// Which of them have text boxes.
 const TRANSLATE: usize = 2;
 const VOICE: usize = 3;
@@ -45,6 +52,9 @@ const STAGE: (f32, f32) = (66.0, 98.0);
 const VOICE_CARD: f32 = 176.0;
 /// The box to try it in.
 const TRY: usize = 6;
+/// The same on the first page, in a card of its own.
+const FIRST: usize = 7;
+const FIRST_CARD: (f32, f32) = (234.0, 92.0);
 /// The list of models: height of a row, and rows in view.
 const MODEL_H: f32 = 42.0;
 const MODELS: usize = 8;
@@ -61,6 +71,16 @@ const WM_PAGE: u32 = WM_APP + 3;
 const WM_MODELS: u32 = WM_APP + 4;
 /// The user has stopped typing in a text box for a moment.
 const SAVE_TIMER: usize = 1;
+/// On the first page: how far has the user come?
+const START_TIMER: usize = 2;
+/// Whether there is a new version: a box with a Found in the LPARAM.
+const WM_FOUND: u32 = WM_APP + 5;
+/// Percent of it downloaded, in the WPARAM.
+const WM_LOADING: u32 = WM_APP + 6;
+/// All of it: a box with a Result<Ready, String>.
+const WM_LOADED: u32 = WM_APP + 7;
+/// The installer has ended and we are still here: a box with its exit code.
+const WM_ENDED: u32 = WM_APP + 8;
 const PREVIEW: [&str; 9] = ["今天", "金天", "进天", "今", "金", "近", "进", "仅", "尽"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,6 +106,25 @@ enum Act {
     Model(usize),
     Clear,
     Folder,
+    Auto,
+    Update,
+    /// To a page, from a button on another.
+    Go(usize),
+}
+
+type Found = std::result::Result<Option<Release>, String>;
+
+/// How far a new version has come.
+enum Update {
+    Idle,
+    Asking,
+    Latest,
+    /// Just installed: the installer started us again.
+    Done,
+    Found(Release),
+    Loading(Release, usize),
+    Installing,
+    Failed(String),
 }
 
 struct Palette {
@@ -151,8 +190,9 @@ struct App {
     dpi: f32,
     service: Service,
     service_file: PathBuf,
-    /// Text boxes: address, key, model; then the same for speech, and the one to try that in.
-    fields: [HWND; 7],
+    /// Text boxes: address, key, model; then the same for speech, the one to try that in, and the
+    /// one on the first page.
+    fields: [HWND; 8],
     field_font: HFONT,
     /// Of the service for translating, and the one for speech.
     checks: [Check; 2],
@@ -168,6 +208,14 @@ struct App {
     models: Option<Option<Vec<(String, String)>>>,
     /// The first one in view.
     top: usize,
+    root: PathBuf,
+    update: Update,
+    /// A newer version is known of: a dot in the list of pages.
+    news: bool,
+    /// What the user has managed to do on the first page.
+    steps: [bool; 3],
+    /// Why the server does not run.
+    trouble: Option<String>,
 }
 
 type Tested = std::result::Result<String, String>;
@@ -191,11 +239,12 @@ impl Check {
     }
 }
 
-/// The class of the window. A test (see ipc) must not find the user's own.
-fn class() -> HSTRING {
-    match std::env::var("MACIME_PIPE") {
-        Ok(tag) => HSTRING::from(format!("macime.settings.{tag}")),
-        Err(_) => HSTRING::from("macime.settings"),
+/// Is macime the input method in use now?
+fn chosen() -> bool {
+    unsafe {
+        let mut p = TF_INPUTPROCESSORPROFILE::default();
+        let m: Result<ITfInputProcessorProfileMgr> = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER);
+        m.and_then(|m| m.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p)).is_ok() && p.clsid.to_u128() == ipc::CLSID
     }
 }
 
@@ -213,6 +262,9 @@ fn bgr(c: u32) -> COLORREF {
 fn field_rect(i: usize) -> D2D_RECT_F {
     if i == TRY {
         return rect(SIDE + PAD + 16.0, STAGE.0 + 38.0, WIDTH - SIDE - PAD * 2.0 - 32.0, STAGE.1 - 50.0);
+    }
+    if i == FIRST {
+        return rect(SIDE + PAD + 16.0, FIRST_CARD.0 + 36.0, WIDTH - SIDE - PAD * 2.0 - 32.0, FIRST_CARD.1 - 48.0);
     }
     // On the voice page the first row chooses the service.
     let (card, row) = if i < 3 { (FIELDS, i) } else { (VOICE_CARD, i - 2) };
@@ -440,13 +492,17 @@ impl App {
         let p = f.p;
         unsafe { f.rt.Clear(Some(&color(p.back))) };
         f.fill(rect(0.0, 0.0, SIDE, HEIGHT), 0.0, p.side)?;
-        for (i, name) in TABS.iter().enumerate() {
-            let r = rect(12.0, 20.0 + 38.0 * i as f32, SIDE - 24.0, 32.0);
+        for (at, i) in ORDER.into_iter().enumerate() {
+            let name = TABS[i];
+            let r = rect(12.0, 20.0 + 38.0 * at as f32, SIDE - 24.0, 32.0);
             if i == self.tab {
                 f.fill(r, 8.0, p.accent)?;
             }
             let c = if i == self.tab { 0xFFFFFFFF } else { p.text };
             f.text(name, rect(r.left + 14.0, r.top, r.right - r.left - 14.0, 32.0), 14.0, i == self.tab, c, 0)?;
+            if i == ABOUT && self.news {
+                f.fill(rect(r.right - 20.0, r.top + 12.0, 8.0, 8.0), 4.0, if i == self.tab { 0xFFFFFFFF } else { RED })?;
+            }
             f.hit(r, Act::Tab(i), 8.0)?;
         }
         f.text(TABS[self.tab], rect(SIDE + PAD, 18.0, 300.0, 32.0), 20.0, true, p.text, 0)?;
@@ -463,8 +519,125 @@ impl App {
             VOICE if self.models.is_some() => self.model_list(f),
             VOICE => self.speaking(f),
             4 => self.numbers(f),
+            START => self.start(f),
             _ => self.about(f),
         }
+    }
+
+    /// The first page: each step is ticked off when it has really worked.
+    fn start(&self, f: &mut Frame) -> Result<()> {
+        let p = f.p;
+        let c = f.card(66.0, 3, ROW)?;
+        for (i, (name, note)) in [
+            ("按 Win + 空格，换成 macime 拼音", "任务栏右下角出现“中”就对了"),
+            ("在下面打 jintian，按空格", "拼音、首字母、英文可以混在一行里打"),
+            ("按一下 Shift，打 tom，按 Tab", "英文模式下会提示整个单词，Tab 补上"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            f.label(c, i, name, note)?;
+            let r = rect(c.right - 16.0 - 24.0, c.top + ROW * i as f32 + (ROW - 24.0) / 2.0, 24.0, 24.0);
+            let done = self.steps[i];
+            f.fill(r, 12.0, if done { GREEN } else { p.well })?;
+            f.text(if done { "✓" } else { ["1", "2", "3"][i] }, r, 13.0, true, if done { 0xFFFFFFFF } else { p.soft }, 1)?;
+        }
+        let c = f.card(FIRST_CARD.0, 1, FIRST_CARD.1)?;
+        let (line, colour) = match &self.trouble {
+            Some(e) => (format!("后台程序没有启动：{e}"), RED),
+            None if self.steps == [true; 3] => ("都会了。在别的程序里也是这样打。".into(), p.text),
+            None => ("在这里试".into(), p.text),
+        };
+        f.text(&line, rect(c.left + 16.0, c.top + 8.0, c.right - c.left - 32.0, 22.0), 13.0, true, colour, 0)?;
+        f.fill(field_rect(FIRST), 7.0, p.field)?;
+        f.hit(field_rect(FIRST), Act::Field(FIRST), 7.0)?;
+
+        let c = f.card(342.0, 3, ROW)?;
+        let y = |row: usize| c.top + ROW * row as f32 + (ROW - 30.0) / 2.0;
+        f.label(c, 0, "翻译", "打完中文按 Tab 换成英文。要先填一个你自己的接口")?;
+        f.button(rect(c.right - 16.0 - 84.0, y(0), 84.0, 30.0), if self.service.ready() { "已设置" } else { "去设置" }, false, Act::Go(TRANSLATE))?;
+        let key = self.voice.hotkey;
+        let how = if key == Hotkey::OFF { "说话出字，要先设快捷键".into() } else { format!("按住 {} 说话出字。也要先填接口", key.name()) };
+        f.label(c, 1, "语音", &how)?;
+        f.button(rect(c.right - 16.0 - 84.0, y(1), 84.0, 30.0), if self.voice.missing().is_none() { "已设置" } else { "去设置" }, false, Act::Go(VOICE))?;
+        f.label(c, 2, "自动检查更新", "每天问一次 GitHub 有没有新版本，不发送打字内容")?;
+        f.switch(c, 2, self.s.update, Act::Auto)?;
+        f.text("以后右键点任务栏上的“中”，就能打开这个窗口。", rect(c.left, c.bottom + 14.0, c.right - c.left, 20.0), 12.5, false, p.soft, 0)
+    }
+
+    /// Look how far the user has come.
+    fn follow_steps(&mut self) {
+        let text = text_of(self.fields[FIRST]);
+        let now = [chosen(), translate::has_chinese(&text), text.to_lowercase().contains("tomorrow")];
+        let trouble = std::fs::read_to_string(settings::trouble(&self.user)).ok();
+        let steps = [0, 1, 2].map(|i| self.steps[i] || now[i]);
+        if (steps, &trouble) != (self.steps, &self.trouble) {
+            (self.steps, self.trouble) = (steps, trouble);
+            unsafe {
+                let _ = InvalidateRect(self.hwnd, None, false);
+            }
+        }
+    }
+
+    /// Ask for a new version, or go on with the one found.
+    fn go_on(&mut self) {
+        let h = self.hwnd;
+        match std::mem::replace(&mut self.update, Update::Asking) {
+            Update::Found(r) => {
+                let (to, release) = (h.0 as isize, r.clone());
+                self.update = Update::Loading(r, 0);
+                later::<std::result::Result<Ready, String>>(h, WM_LOADED, move || {
+                    let mut last = 0;
+                    release.download(&mut |got| {
+                        let part = (got * 100 / release.size.max(1)) as usize;
+                        if part != last {
+                            last = part;
+                            unsafe {
+                                let _ = PostMessageW(HWND(to as _), WM_LOADING, WPARAM(part), LPARAM(0));
+                            }
+                        }
+                    })
+                });
+            }
+            // On its way already.
+            busy @ (Update::Asking | Update::Loading(..) | Update::Installing) => self.update = busy,
+            _ => {
+                let root = self.root.clone();
+                later::<Found>(h, WM_FOUND, move || update::check(&root));
+            }
+        }
+    }
+
+    fn found(&mut self, found: Found) {
+        if let Ok(r) = &found {
+            let mut news = News::load(&self.user);
+            news.found(r);
+            // Seen here: no notice about it any more.
+            news.told = news.version.clone();
+            news.save(&self.user);
+            self.news = news.waiting();
+        }
+        self.update = match found {
+            Ok(Some(r)) => Update::Found(r),
+            Ok(None) => Update::Latest,
+            Err(e) => Update::Failed(e),
+        };
+    }
+
+    /// Start the installer, which closes this window; if it ends before that, nothing was installed.
+    fn install(&mut self, ready: std::result::Result<Ready, String>) {
+        self.update = match ready.and_then(|r| Ok((r.install()?, r))) {
+            Ok((mut child, ready)) => {
+                self.save_fields(false);
+                later::<Option<i32>>(self.hwnd, WM_ENDED, move || {
+                    let code = child.wait().ok().and_then(|s| s.code());
+                    drop(ready);
+                    code
+                });
+                Update::Installing
+            }
+            Err(e) => Update::Failed(e),
+        };
     }
 
     fn look(&self, f: &mut Frame) -> Result<()> {
@@ -529,7 +702,7 @@ impl App {
         }
 
         self.check_row(f, 0, c)?;
-        for (i, line) in ["按 Tab 时，光标前的这一行或刚说的话会发到上面的接口，由对方按它的规则处理。", "其他时候不联网。"].iter().enumerate() {
+        for (i, line) in ["按 Tab 时，光标前的这一行或刚说的话会发到上面的接口，由对方按它的规则处理。", "打字时不联网。"].iter().enumerate() {
             f.text(line, rect(c.left, c.bottom + 60.0 + 21.0 * i as f32, c.right - c.left, 20.0), 12.5, false, p.soft, 0)?;
         }
         Ok(())
@@ -773,12 +946,12 @@ impl App {
             let h = (20.0 * k).round() as i32;
             for (i, e) in self.fields.iter().enumerate() {
                 let r = field_rect(i);
-                let h = if i == TRY { ((r.bottom - r.top - 10.0) * k).round() as i32 } else { h };
+                let h = if i >= TRY { ((r.bottom - r.top - 10.0) * k).round() as i32 } else { h };
                 let y = ((r.top + r.bottom) / 2.0 * k).round() as i32 - h / 2;
                 SendMessageW(*e, WM_SETFONT, WPARAM(self.field_font.0 as usize), LPARAM(1));
                 let button = if i == 5 && self.voice.router { 66.0 } else { 0.0 };
                 let _ = MoveWindow(*e, ((r.left + 10.0) * k).round() as i32, y, ((r.right - r.left - 20.0 - button) * k).round() as i32, h, true);
-                let shown = if i < 3 { self.tab == TRANSLATE } else { self.tab == VOICE && self.models.is_none() && !(i == 3 && self.voice.router) };
+                let shown = if i == FIRST { self.tab == START } else if i < 3 { self.tab == TRANSLATE } else { self.tab == VOICE && self.models.is_none() && !(i == 3 && self.voice.router) };
                 let _ = ShowWindow(*e, if shown { SW_SHOWNA } else { SW_HIDE });
             }
             if !old.is_invalid() {
@@ -791,7 +964,7 @@ impl App {
     fn save_fields(&mut self, now: bool) {
         self.failed[1] |= now && self.tab == TRANSLATE;
         self.failed[2] |= now && self.tab == VOICE;
-        let [url, key, model, voice_url, voice_key, voice_model, _] = self.fields.map(text_of);
+        let [url, key, model, voice_url, voice_key, voice_model, ..] = self.fields.map(text_of);
         let new = Service { url, model, key };
         if new != self.service || self.failed[1] {
             self.wrote(1, new.save(&self.service_file));
@@ -897,12 +1070,28 @@ impl App {
         f.fill(rect(c.left + 16.0, c.top + 18.0, 48.0, 48.0), 11.5, p.accent)?;
         f.text("拼", rect(c.left + 16.0, c.top + 17.0, 48.0, 48.0), 30.0, true, 0xFFFFFFFF, 1)?;
         f.text(ipc::NAME, rect(c.left + 80.0, c.top + 19.0, 300.0, 24.0), 16.0, true, p.text, 0)?;
-        f.text(concat!("版本 ", env!("CARGO_PKG_VERSION")), rect(c.left + 80.0, c.top + 44.0, 300.0, 20.0), 12.0, false, p.soft, 0)?;
+        let (says, colour, button) = match &self.update {
+            Update::Idle => (String::new(), p.soft, "检查更新".into()),
+            Update::Asking => ("正在问 GitHub…".into(), p.soft, "检查更新".into()),
+            Update::Latest => ("已经是最新的".into(), p.soft, "检查更新".into()),
+            Update::Done => ("更新好了".into(), p.text, "检查更新".into()),
+            Update::Found(r) => (format!("可以更新到 {}（{} MB）", r.version, (r.size + (1 << 20) - 1) >> 20), p.text, format!("更新到 {}", r.version)),
+            Update::Loading(r, part) => (format!("正在下载 {}", r.version), p.soft, format!("{part}%")),
+            Update::Installing => ("请在弹出的窗口里点“是”".into(), p.text, "正在安装…".into()),
+            Update::Failed(e) => (e.clone(), RED, "再试一次".into()),
+        };
+        let says = if says.is_empty() { format!("版本 {VERSION}") } else { format!("版本 {VERSION} · {says}") };
+        f.text(&says, rect(c.left + 80.0, c.top + 44.0, c.right - c.left - 80.0 - 148.0, 20.0), 12.0, false, colour, 0)?;
+        f.button(rect(c.right - 16.0 - 120.0, c.top + 27.0, 120.0, 30.0), &button, false, Act::Update)?;
 
-        let c = f.card(166.0, 1, 136.0)?;
+        let c = f.card(166.0, 1, ROW)?;
+        f.label(c, 0, "自动检查更新", "每天问一次 GitHub 有没有新版本，不发送打字内容")?;
+        f.switch(c, 0, self.s.update, Act::Auto)?;
+
+        let c = f.card(234.0, 1, 136.0)?;
         f.text("打字不联网", rect(c.left + 16.0, c.top + 12.0, 400.0, 24.0), 14.0, true, p.text, 0)?;
         for (i, line) in [
-            "• 词库、模型和打字的计算都在本机。你设置的翻译和语音除外。",
+            "• 词库、模型和计算都在本机。只有翻译、语音和检查更新会联网。",
             "• 选过的词会记在本机的用户词典里，这样下次能排得更靠前。",
             "• 打字的上文只放在内存里，用来排序和预测英文单词，不写进文件。",
             "• 遇到密码框时不接管按键。",
@@ -913,9 +1102,20 @@ impl App {
             f.text(line, rect(c.left + 16.0, c.top + 40.0 + 21.0 * i as f32, c.right - c.left - 32.0, 20.0), 12.5, false, p.soft, 0)?;
         }
 
-        let c = f.card(318.0, 1, ROW)?;
+        let c = f.card(386.0, 1, ROW)?;
         f.label(c, 0, "我的数据", &self.user.display().to_string())?;
-        f.button(rect(c.right - 16.0 - 96.0, c.top + 13.0, 96.0, 30.0), "打开文件夹", false, Act::Folder)
+        f.button(rect(c.right - 16.0 - 96.0, c.top + 11.0, 96.0, 30.0), "打开文件夹", false, Act::Folder)?;
+
+        let (Update::Found(r) | Update::Loading(r, _)) = &self.update else { return Ok(()) };
+        if r.notes.is_empty() {
+            return Ok(());
+        }
+        let c = f.card(454.0, 1, 44.0 + 21.0 * r.notes.len() as f32)?;
+        f.text(&format!("{} 有什么变化", r.version), rect(c.left + 16.0, c.top + 10.0, 400.0, 22.0), 13.0, true, p.text, 0)?;
+        for (i, line) in r.notes.iter().enumerate() {
+            f.text(&format!("• {line}"), rect(c.left + 16.0, c.top + 34.0 + 21.0 * i as f32, c.right - c.left - 32.0, 20.0), 12.5, false, p.soft, 0)?;
+        }
+        Ok(())
     }
 
     fn act(&mut self, a: Act) {
@@ -925,13 +1125,26 @@ impl App {
             self.set_capture(None);
         }
         match a {
-            Act::Tab(i) => {
+            Act::Tab(i) | Act::Go(i) => {
                 self.save_fields(false);
                 self.models = None;
                 self.no_models = None;
                 self.tab = i;
                 self.place_fields();
+                if i == START {
+                    self.follow_steps();
+                    unsafe {
+                        SetTimer(self.hwnd, START_TIMER, 400, None);
+                    }
+                }
+                // The user came because of it.
+                self.news = News::load(&self.user).waiting();
+                if i == ABOUT && self.news && matches!(self.update, Update::Idle | Update::Latest | Update::Failed(_)) {
+                    self.go_on();
+                }
             }
+            Act::Auto => self.s.update ^= true,
+            Act::Update => self.go_on(),
             Act::Translate => self.s.translate ^= true,
             Act::Send => self.s.translate_send ^= true,
             Act::Field(i) => unsafe {
@@ -1129,6 +1342,32 @@ unsafe fn handle(app: &mut App, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option
                 let _ = InvalidateRect(h, None, false);
             }
         }
+        WM_TIMER if w.0 == START_TIMER => {
+            if app.tab == START {
+                app.follow_steps();
+            } else {
+                let _ = KillTimer(h, START_TIMER);
+            }
+        }
+        WM_FOUND => {
+            app.found(*Box::from_raw(l.0 as *mut Found));
+            let _ = InvalidateRect(h, None, false);
+        }
+        WM_LOADING => {
+            if let Update::Loading(_, part) = &mut app.update {
+                *part = w.0.min(100);
+                let _ = InvalidateRect(h, None, false);
+            }
+        }
+        WM_LOADED => {
+            app.install(*Box::from_raw(l.0 as *mut std::result::Result<Ready, String>));
+            let _ = InvalidateRect(h, None, false);
+        }
+        WM_ENDED => {
+            let code = *Box::from_raw(l.0 as *mut Option<i32>);
+            app.update = Update::Failed(format!("没有装上：安装被取消了（{}）", code.unwrap_or(-1)));
+            let _ = InvalidateRect(h, None, false);
+        }
         WM_TIMER => {
             let _ = KillTimer(h, w.0);
             app.save_fields(false);
@@ -1168,7 +1407,7 @@ unsafe fn handle(app: &mut App, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option
         WM_KEYDOWN => match VIRTUAL_KEY(w.0 as u16) {
             VK_TAB => app.step(GetKeyState(VK_SHIFT.0 as i32) < 0),
             // Enter in the box of a service: done with it.
-            VK_RETURN if matches!(app.focus, Some(Act::Field(i)) if i != TRY) => app.act(Act::Test),
+            VK_RETURN if matches!(app.focus, Some(Act::Field(i)) if i < TRY) => app.act(Act::Test),
             VK_SPACE | VK_RETURN => {
                 if let Some(a) = app.focus {
                     app.act(a);
@@ -1222,10 +1461,18 @@ unsafe fn to_front(h: HWND) {
     }
 }
 
-/// macime-settings [voice]
+/// macime-settings [voice | start | update | updated]
 fn main() -> Result<()> {
-    let page = if std::env::args().nth(1).as_deref() == Some("voice") { VOICE } else { 0 };
-    let class_name = class();
+    let arg = std::env::args().nth(1);
+    let page = match arg.as_deref() {
+        Some("voice") => VOICE,
+        Some("start") => START,
+        Some("update" | "updated") => ABOUT,
+        _ => 0,
+    };
+    let class_name = HSTRING::from(ipc::class("macime.settings"));
+    // A test stays out of the user's sight.
+    let test = std::env::var_os("MACIME_PIPE").is_some();
     unsafe {
         if let Ok(open) = FindWindowW(&class_name, None) {
             if IsIconic(open).as_bool() {
@@ -1254,21 +1501,22 @@ fn main() -> Result<()> {
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
         let (cx, cy) = frame_size(dpi);
         let work = mi.rcWork;
-        let (x, y) = ((work.left + work.right - cx) / 2, ((work.top + work.bottom - cy) / 2).max(work.top));
+        let (x, y) = if test { (-4000, -4000) } else { ((work.left + work.right - cx) / 2, ((work.top + work.bottom - cy) / 2).max(work.top)) };
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), &class_name, w!("macime 设置"), STYLE, x, y, cx, cy, None, None, inst, None)?;
 
         let root = settings::root();
-        let file = settings::file(&root);
-        let service_file = translate::file(&root);
+        let user = settings::user(&root);
+        let file = settings::file(&user);
+        let service_file = translate::file(&user);
         let service = Service::load(&service_file);
-        let voice_file = voice::file(&root);
+        let voice_file = voice::file(&user);
         let voice = Voice::load(&voice_file);
-        let mut fields = [HWND::default(); 7];
+        let mut fields = [HWND::default(); 8];
         let url = if service.url.is_empty() { FIRST_URL } else { &service.url };
         let v = voice.service();
-        for (i, text) in [url, &service.key, &service.model, &v.url, &v.key, &v.model, ""].into_iter().enumerate() {
-            let hidden = if i % 3 == 1 { ES_PASSWORD } else { 0 };
-            let kind = if i == TRY { ES_MULTILINE | ES_AUTOVSCROLL } else { ES_AUTOHSCROLL | hidden };
+        for (i, text) in [url, &service.key, &service.model, &v.url, &v.key, &v.model, "", ""].into_iter().enumerate() {
+            let hidden = if i < TRY && i % 3 == 1 { ES_PASSWORD } else { 0 };
+            let kind = if i >= TRY { ES_MULTILINE | ES_AUTOVSCROLL } else { ES_AUTOHSCROLL | hidden };
             let style = WINDOW_STYLE(WS_CHILD.0 | kind as u32);
             fields[i] = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), &HSTRING::from(text), style, 0, 0, 0, 0, hwnd, HMENU((i + 1) as _), inst, None)?;
             SendMessageW(fields[i], EM_LIMITTEXT, WPARAM(1000), LPARAM(0));
@@ -1279,7 +1527,8 @@ fn main() -> Result<()> {
             rt: None,
             s: Settings::load(&file),
             file,
-            user: root.join("data").join("user"),
+            news: News::load(&user).waiting(),
+            user,
             tab: page,
             hits: vec![],
             focus: None,
@@ -1299,12 +1548,24 @@ fn main() -> Result<()> {
             no_models: None,
             models: None,
             top: 0,
+            root,
+            update: if arg.as_deref() == Some("updated") { Update::Done } else { Update::Idle },
+            steps: [false; 3],
+            trouble: None,
         });
         app.caption();
         app.place_fields();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &mut *app as *mut App as isize);
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        to_front(hwnd);
+        if page > 0 {
+            app.act(Act::Tab(page));
+        }
+        let _ = ShowWindow(hwnd, if test { SW_SHOWNOACTIVATE } else { SW_SHOW });
+        if !test {
+            to_front(hwnd);
+            if page == START {
+                let _ = SetFocus(fields[FIRST]);
+            }
+        }
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             // Tab, Enter and Esc mean the same in a text box as anywhere in the window.

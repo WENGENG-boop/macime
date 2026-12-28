@@ -6,7 +6,7 @@
 //! The services take whole recordings only. For text that comes while one speaks, `Live` sends the
 //! sentence so far again and again, and starts a new recording at each pause.
 //!
-//! The services are in data/user/voice.txt as `name value` lines, keys encrypted (see net.rs).
+//! The services are in voice.txt as `name value` lines, keys encrypted (see net.rs).
 use crate::hotkey::Hotkey;
 use crate::net::{lock, one_line, send, target, unlock, BUSY};
 use std::path::{Path, PathBuf};
@@ -61,8 +61,8 @@ impl Default for Voice {
     }
 }
 
-pub fn file(root: &Path) -> PathBuf {
-    root.join("data/user/voice.txt")
+pub fn file(user: &Path) -> PathBuf {
+    user.join("voice.txt")
 }
 
 impl Voice {

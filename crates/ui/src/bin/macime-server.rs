@@ -4,8 +4,9 @@
 //! named pipe that only this user (and sandboxed apps of this user) can open.
 //!
 //!   macime-server            run (exits at once if one is already running)
-//!   macime-server --enable   add macime to this user's input methods
-//!   macime-server --disable  remove it from this user's input methods
+//!   macime-server --enable   add macime to this user's input methods, and start at sign-in
+//!   macime-server --disable  undo that
+//!   macime-server --quit     close the server and the settings window, and wait until they are gone
 use engine::predict::Predictor;
 use engine::{Engine, Key, Paths};
 use ipc::{Reply, Request};
@@ -19,6 +20,7 @@ use ui::caret::Caret;
 use ui::hotkey::{self, input, send, stroke, Tab};
 use ui::settings::{self, Settings};
 use ui::translate::{self, Service};
+use ui::update::{self, News, Release};
 use ui::voice::{self, Live, Voice};
 use ui::{Ink, Place, Popup, Renderer};
 use windows::core::*;
@@ -33,10 +35,12 @@ use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Pipes::*;
+use windows::Win32::System::Registry::*;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_JOB: u32 = WM_APP + 1;
@@ -65,6 +69,14 @@ const TAB_TIMER: usize = 7;
 const TAB_MS: u32 = 40;
 /// And so it is after a while.
 const TAB_FOR: Duration = Duration::from_secs(120);
+/// Whether there is a new version, as a boxed Found in the LPARAM.
+const WM_NEWS: u32 = WM_APP + 4;
+/// The user did something with the notice about it.
+const WM_NOTICE: u32 = WM_APP + 5;
+/// Not right after signing in; and when GitHub did not answer, not at once again.
+const FIRST_LOOK: Duration = Duration::from_secs(120);
+const LOOK_AGAIN: Duration = Duration::from_secs(3600);
+type Found = std::result::Result<Option<Release>, String>;
 /// Let go sooner than this, the key was tapped: it goes on until the next press.
 const TAP: Duration = Duration::from_millis(350);
 
@@ -156,6 +168,10 @@ struct Server {
     settings_file: PathBuf,
     /// When the settings file was last written, as of the last look.
     stamp: Option<SystemTime>,
+    root: PathBuf,
+    user: PathBuf,
+    /// When to ask for a new version; never in the project folder.
+    look: Option<Instant>,
 }
 
 thread_local!(static SERVER: RefCell<Option<Server>> = const { RefCell::new(None) });
@@ -297,6 +313,44 @@ impl Server {
         }
         let _ = job.reply.send(reply);
         self.show();
+    }
+
+    /// Once a day, ask on a thread of its own whether there is a new version.
+    fn look_for_news(&mut self) {
+        if self.look.is_none_or(|t| Instant::now() < t) {
+            return;
+        }
+        // The settings window may have asked meanwhile.
+        let due = News::load(&self.user).due();
+        if due > 0 {
+            self.look = Some(Instant::now() + Duration::from_secs(due));
+            return;
+        }
+        self.look = Some(Instant::now() + LOOK_AGAIN);
+        if !Settings::load(&self.settings_file).update {
+            return;
+        }
+        let (root, to) = (self.root.clone(), WINDOW.load(Ordering::Relaxed));
+        std::thread::spawn(move || {
+            let found: *mut Found = Box::into_raw(Box::new(update::check(&root)));
+            unsafe {
+                if PostMessageW(HWND(to as _), WM_NEWS, WPARAM(0), LPARAM(found as isize)).is_err() {
+                    drop(Box::from_raw(found));
+                }
+            }
+        });
+    }
+
+    /// Tell the user about a new version, once.
+    fn take_news(&mut self, found: Found) {
+        let Ok(found) = found else { return };
+        let mut news = News::load(&self.user);
+        news.found(&found);
+        if let Some(r) = found.filter(|r| r.version != news.told) {
+            news.told = r.version.clone();
+            notice(Some(&r.version));
+        }
+        news.save(&self.user);
     }
 
     fn follow_service(&mut self) {
@@ -820,6 +874,30 @@ impl Server {
     }
 }
 
+/// A Windows notification that there is a new version; None takes it away.
+fn notice(version: Option<&str>) {
+    fn put<const N: usize>(to: &mut [u16; N], s: &str) {
+        for (t, c) in to[..N - 1].iter_mut().zip(s.encode_utf16()) {
+            *t = c;
+        }
+    }
+    unsafe {
+        let mut d = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: HWND(WINDOW.load(Ordering::Relaxed) as _), uID: 1, ..Default::default() };
+        let Some(version) = version else {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &d);
+            return;
+        };
+        d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_INFO;
+        d.uCallbackMessage = WM_NOTICE;
+        d.hIcon = GetModuleHandleW(None).ok().and_then(|m| LoadIconW(HINSTANCE::from(m), PCWSTR(1 as _)).ok()).unwrap_or_default();
+        d.dwInfoFlags = NIIF_USER | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        put(&mut d.szTip, "macime 有新版本");
+        put(&mut d.szInfoTitle, &format!("macime {version} 可以更新了"));
+        put(&mut d.szInfo, "点这里看有什么变化。不更新也能照常用。");
+        let _ = Shell_NotifyIconW(NIM_ADD, &d);
+    }
+}
+
 /// For when the application would not say where the caret is: low in the middle of its screen.
 fn low_middle() -> RECT {
     unsafe {
@@ -1078,9 +1156,43 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         s.show();
                     }
                 }
-                _ => s.follow_voice(),
+                _ => {
+                    s.follow_voice();
+                    s.look_for_news();
+                }
             }
         });
+        return LRESULT(0);
+    }
+    if m == WM_NEWS {
+        SERVER.with(|s| match s.try_borrow_mut() {
+            Ok(mut s) => {
+                let found = *Box::from_raw(l.0 as *mut Found);
+                if let Some(s) = s.as_mut() {
+                    s.take_news(found);
+                }
+            }
+            Err(_) => {
+                let _ = PostMessageW(h, m, w, l);
+            }
+        });
+        return LRESULT(0);
+    }
+    if m == WM_NOTICE {
+        match l.0 as u32 & 0xFFFF {
+            NIN_BALLOONUSERCLICK | WM_LBUTTONUP => {
+                notice(None);
+                open_settings(&["update"]);
+            }
+            NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => notice(None),
+            _ => {}
+        }
+        return LRESULT(0);
+    }
+    if m == WM_DESTROY {
+        // Closed by --quit.
+        notice(None);
+        PostQuitMessage(0);
         return LRESULT(0);
     }
     if m == WM_TIMER && w.0 == BADGE_TIMER {
@@ -1105,6 +1217,15 @@ fn enable(on: bool) -> std::result::Result<(), String> {
         let f = GetProcAddress(lib, s!("InstallLayoutOrTip")).ok_or("InstallLayoutOrTip not found")?;
         let f: unsafe extern "system" fn(PCWSTR, u32) -> BOOL = std::mem::transmute(f);
         let id = HSTRING::from(ipc::tip_id());
+        // Applications start the server too, but the key for speaking has to work before that.
+        let run = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+        if on {
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let line: Vec<u16> = format!("\"{}\"", me.display()).encode_utf16().chain([0]).collect();
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, run, w!("macime"), REG_SZ.0, Some(line.as_ptr() as _), line.len() as u32 * 2);
+        } else {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, run, w!("macime"));
+        }
         if f(PCWSTR(id.as_ptr()), if on { 0 } else { 1 }).as_bool() {
             Ok(())
         } else {
@@ -1113,13 +1234,42 @@ fn enable(on: bool) -> std::result::Result<(), String> {
     }
 }
 
+/// Have the server and the settings window close, the first of which writes down what it learned.
+fn quit() {
+    unsafe {
+        for (name, over) in [("macime.settings", HWND::default()), ("macime.server", HWND_MESSAGE)] {
+            let class = HSTRING::from(ipc::class(name));
+            while let Ok(h) = FindWindowExW(over, None, &class, None) {
+                let mut id = 0;
+                GetWindowThreadProcessId(h, Some(&mut id));
+                let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, FALSE, id) else { break };
+                let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+                if WaitForSingleObject(p, 5000) != WAIT_OBJECT_0 {
+                    let _ = TerminateProcess(p, 1);
+                    WaitForSingleObject(p, 2000);
+                }
+                let _ = CloseHandle(p);
+            }
+        }
+    }
+}
+
 fn run() -> std::result::Result<(), String> {
     match std::env::args().nth(1).as_deref() {
         Some("--enable") => return enable(true),
-        Some("--disable") => return enable(false),
+        Some("--disable") => {
+            // Already taken off the list by hand: just as well.
+            let _ = enable(false);
+            return Ok(());
+        }
+        Some("--quit") => {
+            quit();
+            return Ok(());
+        }
         _ => {}
     }
     let root = settings::root();
+    let user = settings::user(&root);
     let e = |e: Error| e.to_string();
     // Claim the pipe before loading anything: a second server must not open the user's data.
     let first = create_pipe(true);
@@ -1132,9 +1282,10 @@ fn run() -> std::result::Result<(), String> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().map_err(e)?;
         let inst = GetModuleHandleW(None).map_err(e)?;
-        let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: w!("macime.server"), ..Default::default() };
+        let name = HSTRING::from(ipc::class("macime.server"));
+        let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: PCWSTR(name.as_ptr()), ..Default::default() };
         RegisterClassW(&class);
-        let h = CreateWindowExW(Default::default(), w!("macime.server"), None, Default::default(), 0, 0, 0, 0, HWND_MESSAGE, None, inst, None)
+        let h = CreateWindowExW(Default::default(), &name, None, Default::default(), 0, 0, 0, 0, HWND_MESSAGE, None, inst, None)
             .map_err(e)?;
         WINDOW.store(h.0 as isize, Ordering::Relaxed);
     }
@@ -1153,13 +1304,13 @@ fn run() -> std::result::Result<(), String> {
         hint_said: None,
         note: Popup::new().map_err(e)?,
         service: Service::default(),
-        service_file: translate::file(&root),
+        service_file: translate::file(&user),
         service_stamp: None,
         translation: None,
         translations: 0,
         translated: mpsc::channel(),
         voice: Voice::default(),
-        voice_file: voice::file(&root),
+        voice_file: voice::file(&user),
         voice_stamp: None,
         ink: Popup::new().map_err(e)?,
         speech: None,
@@ -1168,9 +1319,13 @@ fn run() -> std::result::Result<(), String> {
         last: 0,
         caret: None,
         settings: Settings::default(),
-        settings_file: settings::file(&root),
+        settings_file: settings::file(&user),
         stamp: None,
+        look: engine::installed(&root).then(|| Instant::now() + FIRST_LOOK),
+        root,
+        user: user.clone(),
     };
+    let _ = std::fs::remove_file(settings::trouble(&user));
     server.apply_settings();
     server.follow_settings();
     server.follow_voice();
@@ -1206,11 +1361,14 @@ mod tests {
 
 fn main() {
     if let Err(e) = run() {
-        // Only the setup commands are run by hand; the background server stays silent.
+        // Only the setup commands are run by hand; the background server stays silent, and the
+        // settings window says what is wrong.
         if std::env::args().nth(1).is_some() {
             unsafe {
                 MessageBoxW(None, &HSTRING::from(e), w!("macime"), MB_OK | MB_ICONERROR);
             }
+        } else {
+            let _ = std::fs::write(settings::trouble(&settings::user(&settings::root())), e);
         }
     }
 }

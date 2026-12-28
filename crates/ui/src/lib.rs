@@ -4,6 +4,7 @@ pub mod hotkey;
 pub mod net;
 pub mod settings;
 pub mod translate;
+pub mod update;
 pub mod voice;
 
 use windows::core::*;

@@ -1,7 +1,7 @@
 //! Translating a typed line into English through an OpenAI-compatible service that the user sets
 //! up: only when the user presses Tab after typing Chinese, or "test" in the settings window.
 //!
-//! The service is in data/user/translate.txt as `name value` lines; the key is encrypted for this
+//! The service is in translate.txt as `name value` lines; the key is encrypted for this
 //! Windows user (DPAPI).
 use crate::net::{lock, one_line, send, target, unlock};
 use std::path::{Path, PathBuf};
@@ -18,8 +18,8 @@ pub struct Service {
     pub key: String,
 }
 
-pub fn file(root: &Path) -> PathBuf {
-    root.join("data/user/translate.txt")
+pub fn file(user: &Path) -> PathBuf {
+    user.join("translate.txt")
 }
 
 impl Service {

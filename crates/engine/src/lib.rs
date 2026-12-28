@@ -73,15 +73,32 @@ pub struct Paths {
     pub lm: PathBuf,
 }
 
+/// Was this put here by the installer? Then the dictionaries come compiled, in a folder that only an
+/// administrator can change, and the user's own files are elsewhere.
+pub fn installed(root: &Path) -> bool {
+    root.join("data/build").is_dir()
+}
+
+/// The user's own files: words learned, settings, keys. MACIME_USER is for tests.
+pub fn user_dir(root: &Path) -> PathBuf {
+    match (std::env::var_os("MACIME_USER"), std::env::var_os("APPDATA")) {
+        (Some(d), _) => d.into(),
+        (_, Some(d)) if installed(root) => Path::new(&d).join("macime"),
+        _ => root.join("data/user"),
+    }
+}
+
 impl Paths {
-    /// MACIME_DATA points benchmarks at freshly built data without touching the live copy.
+    /// `root` is the project folder or an installed copy. MACIME_DATA points benchmarks at freshly
+    /// built data without touching the live copy.
     pub fn project(root: &Path) -> Paths {
         let next = std::env::var_os("MACIME_DATA").map(PathBuf::from);
+        let (dll, build) = if installed(root) { ("rime.dll", "data/build") } else { ("third_party/librime/dist/lib/rime.dll", "data/user/build") };
         Paths {
-            dll: root.join("third_party/librime/dist/lib/rime.dll"),
+            dll: root.join(dll),
             shared: next.as_ref().map_or(root.join("data/shared"), |n| n.join("shared")),
-            user: root.join("data/user"),
-            build: next.as_ref().map_or(root.join("data/user/build"), |n| n.join("build")),
+            user: user_dir(root),
+            build: next.as_ref().map_or(root.join(build), |n| n.join("build")),
             lm: root.join("data/lm/charlm.bin"),
         }
     }
@@ -385,6 +402,10 @@ impl Engine {
     /// `quanpin` names the schema to type with; benchmarks use one that does not learn.
     pub fn new_with(paths: &Paths, shuangpin: Option<&str>, quanpin: &str) -> Result<Engine, String> {
         let reader = Reader::load(&paths.shared, shuangpin)?;
+        // rime opens a schema that is not there without a word, and then never has a candidate.
+        if !paths.build.join(format!("{quanpin}.schema.yaml")).exists() {
+            return Err(format!("缺少编译好的词库：{}", paths.build.display()));
+        }
         let rime = Rime::load(&paths.dll, &paths.shared, &paths.user, &paths.build)?;
         let quan = rime.session(quanpin)?;
         // rime accepts any schema name, so look for the compiled one before opening it.

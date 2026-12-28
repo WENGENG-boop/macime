@@ -1,5 +1,5 @@
 //! The only code in macime that uses the network: one HTTPS request at a time, to a service the
-//! user set up (or OpenRouter's public list of models). Also keeps the services' keys encrypted
+//! user set up (or OpenRouter's public list of models), or to GitHub for updates. Also keeps the services' keys encrypted
 //! for this Windows user (DPAPI).
 use windows::core::*;
 use windows::Win32::Foundation::{LocalFree, HLOCAL};
@@ -76,6 +76,21 @@ impl Drop for Handle {
 /// The reply to one request. `body`: its type and bytes, to POST; None is a GET. Blocks for up to
 /// `wait` seconds after sending. Anything but success is an error to show to the user.
 pub fn send(to: &Target, key: &str, body: Option<(&str, &[u8])>, wait: i32) -> std::result::Result<Vec<u8>, String> {
+    let mut all = vec![];
+    // Never follow a redirect: it would take the key and the text to another place.
+    let status = request(to, key, body, wait, false, &mut |_, part| {
+        all.extend_from_slice(part);
+        all.len() <= MAX_REPLY
+    })?;
+    match status {
+        Some(status) => refusal(status).map_or(Ok(all), Err),
+        None => Err("服务的回答太长".into()),
+    }
+}
+
+/// One request. `each` gets the status and the next part of the reply, and says whether to go on.
+/// The status, or None if `each` ended it.
+pub fn request(to: &Target, key: &str, body: Option<(&str, &[u8])>, wait: i32, follow: bool, each: &mut dyn FnMut(u32, &[u8]) -> bool) -> std::result::Result<Option<u32>, String> {
     let lost = |e: Error| -> String {
         match e.code().0 as u32 & 0xFFFF {
             12002 => "服务太久没有回答".into(),
@@ -91,9 +106,10 @@ pub fn send(to: &Target, key: &str, body: Option<(&str, &[u8])>, wait: i32) -> s
         let server = Handle::new(WinHttpConnect(session.0, &HSTRING::from(&to.host), to.port, 0))?;
         let flags = if to.secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
         let req = Handle::new(WinHttpOpenRequest(server.0, if body.is_some() { w!("POST") } else { w!("GET") }, &HSTRING::from(&to.path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags))?;
-        // Never follow a redirect: it would take the key and the text to another place.
-        WinHttpSetOption(Some(req.0 as _), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())).map_err(lost)?;
-        let mut head = String::from("Accept: application/json\r\n");
+        // If at all, then never from https to http.
+        let policy = if follow { WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP } else { WINHTTP_OPTION_REDIRECT_POLICY_NEVER };
+        WinHttpSetOption(Some(req.0 as _), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_ne_bytes())).map_err(lost)?;
+        let mut head = String::from("Accept: application/json, */*\r\n");
         let (kind, bytes) = body.unwrap_or_default();
         if !kind.is_empty() {
             head += &format!("Content-Type: {kind}\r\n");
@@ -114,22 +130,19 @@ pub fn send(to: &Target, key: &str, body: Option<(&str, &[u8])>, wait: i32) -> s
             std::ptr::null_mut(),
         )
         .map_err(lost)?;
-        let mut all = vec![];
-        let mut buf = vec![0u8; 16384];
+        let mut buf = vec![0u8; 65536];
         loop {
             let mut n = 0;
             WinHttpReadData(req.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut n).map_err(lost)?;
             if n == 0 {
-                return refusal(status).map_or(Ok(all), Err);
+                return Ok(Some(status));
             }
-            all.extend_from_slice(&buf[..n as usize]);
-            if all.len() > MAX_REPLY {
-                return Err("服务的回答太长".into());
+            if !each(status, &buf[..n as usize]) {
+                return Ok(None);
             }
         }
     }
 }
-
 fn refusal(status: u32) -> Option<String> {
     Some(match status {
         200..=299 => return None,

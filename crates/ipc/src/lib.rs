@@ -30,6 +30,14 @@ pub fn pipe_name(session: u32) -> String {
     }
 }
 
+/// The class of a window of ours. The one of a test is another, so that it never finds the user's.
+pub fn class(name: &str) -> String {
+    match std::env::var("MACIME_PIPE") {
+        Ok(tag) => format!("{name}.{tag}"),
+        Err(_) => name.into(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// A key the text service has taken. `ch` is the character it types, 0 if none.

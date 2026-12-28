@@ -1,0 +1,51 @@
+﻿macime 用到了下面这些项目和数据。macime uses the following works.
+
+雾凇拼音 rime-ice (https://github.com/iDvel/rime-ice)
+  Dictionaries, in compiled form: data\build, data\shared. License: GPL-3.0, see GPL-3.0.txt.
+  Their sources are at the address above; how they are compiled is in tools/gen_data.py of
+  https://github.com/WENGENG-boop/macime
+
+万象拼音 RIME-LMDG (https://github.com/amzxyz/RIME-LMDG)
+  Grammar model: data\shared\wanxiang-lts-zh-hans.gram, unchanged.
+  License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
+Tatoeba (https://tatoeba.org)
+  Sentences, used to train the models. License: CC BY 2.0 FR,
+  https://creativecommons.org/licenses/by/2.0/fr/
+
+Also used to train the models: LCCC (https://github.com/thu-coai/CDial-GPT), OpenSubtitles through
+OPUS (https://opus.nlpl.eu, http://www.opensubtitles.org), and Peter Norvig's word counts
+(https://norvig.com/ngrams/).
+
+librime (https://github.com/rime/librime)
+  rime.dll, unchanged. License: BSD-3-Clause:
+Copyright (c) 2014, RIME Developers
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
