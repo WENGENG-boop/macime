@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>英文预测 · 样式设想</title>
+<style>
+  :root {
+    --page: #f4f4f5;
+    --ink: #1d1d1f;
+    --soft: #6e6e73;
+    --line: rgba(0,0,0,.08);
+    --app: #ffffff;
+    --app-bar: #f3f3f3;
+    --doc-ink: #1d1d1f;
+    /* The hint uses the candidate bar's colours (crates/ui/src/lib.rs, Theme::light). */
+    --hint-bg: rgba(249,249,250,.95);
+    --hint-border: rgba(0,0,0,.12);
+    --hint-rim: rgba(255,255,255,.9);
+    --hint-typed: rgba(0,0,0,.42);
+    --hint-text: rgba(0,0,0,.9);
+    --hint-shadow: 0 4px 14px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08);
+    --key-bg: rgba(0,0,0,.06);
+    --key-ink: rgba(0,0,0,.5);
+    --accent: #007aff;
+  }
+  .dark {
+    --page: #1c1c1e;
+    --ink: #f2f2f7;
+    --soft: #98989d;
+    --line: rgba(255,255,255,.1);
+    --app: #202020;
+    --app-bar: #2b2b2b;
+    --doc-ink: #e8e8e8;
+    --hint-bg: rgba(40,40,42,.95);
+    --hint-border: rgba(0,0,0,.4);
+    --hint-rim: rgba(255,255,255,.22);
+    --hint-typed: rgba(255,255,255,.42);
+    --hint-text: rgba(255,255,255,.92);
+    --hint-shadow: 0 4px 16px rgba(0,0,0,.4), 0 1px 3px rgba(0,0,0,.3);
+    --key-bg: rgba(255,255,255,.1);
+    --key-ink: rgba(255,255,255,.55);
+    --accent: #0a84ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font: 15px/1.6 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    transition: background .2s, color .2s;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 24px 80px; }
+  h1 { font-size: 26px; font-weight: 600; margin: 0 0 6px; letter-spacing: -.01em; }
+  h2 { font-size: 17px; font-weight: 600; margin: 48px 0 6px; }
+  p.lead, p.note { color: var(--soft); margin: 0 0 18px; }
+  p.note { font-size: 13.5px; }
+
+  /* A plain text editor window, as in Notepad. */
+  .app { background: var(--app); border-radius: 10px; border: 1px solid var(--line);
+         box-shadow: 0 10px 30px rgba(0,0,0,.08); overflow: hidden; }
+  .app .bar { height: 34px; background: var(--app-bar); display: flex; align-items: center;
+              padding: 0 14px; font-size: 12.5px; color: var(--soft); gap: 8px; border-bottom: 1px solid var(--line); }
+  .app .bar .mode { margin-left: auto; font-size: 12px; padding: 1px 7px; border-radius: 5px; background: var(--key-bg); }
+  .doc { position: relative; padding: 22px 26px; min-height: 190px; outline: none; cursor: text;
+         font: 17px/1.75 "Segoe UI", system-ui, sans-serif; color: var(--doc-ink); white-space: pre-wrap; word-wrap: break-word; }
+  .doc.small { min-height: 0; padding: 18px 20px 54px; font-size: 16px; }
+  .caret { display: inline-block; width: 1.5px; height: 1.2em; margin-right: -1.5px; background: var(--doc-ink);
+           vertical-align: -0.22em; animation: blink 1.05s steps(1) infinite; }
+  .doc:not(.focused) .caret.live { opacity: .35; animation: none; }
+  .app { position: relative; }
+  #ta { position: absolute; left: 26px; top: 56px; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+        resize: none; pointer-events: none; }
+  .zhnote { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; font-size: 13.5px; color: #8a5a00; background: #fff4dc; }
+  .zhnote[hidden] { display: none; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .placeholder { color: var(--soft); opacity: .7; position: absolute; left: 26px; top: 22px; pointer-events: none; }
+
+  /* The prediction hint: under the word being typed, its letters lined up with what was typed. */
+  .hint { position: absolute; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 9px;
+          background: var(--hint-bg); border-radius: 9px; border: 1px solid var(--hint-border);
+          box-shadow: var(--hint-shadow), inset 0 0 0 .5px var(--hint-rim);
+          font: 15px/1 "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif; white-space: nowrap;
+          pointer-events: none; transition: opacity .12s; backdrop-filter: blur(20px); }
+  .hint[hidden] { display: flex; opacity: 0; }
+  .hint .typed { color: var(--hint-typed); }
+  .hint .rest { color: var(--hint-text); font-weight: 500; }
+  kbd { font: 600 10.5px/1 "Segoe UI", sans-serif; color: var(--key-ink); background: var(--key-bg);
+        border-radius: 5px; padding: 4px 5px; letter-spacing: .02em; }
+
+  .tools { display: flex; gap: 10px; align-items: center; margin: 12px 0 0; flex-wrap: wrap; }
+  button { font: inherit; font-size: 13.5px; color: var(--ink); background: var(--app); border: 1px solid var(--line);
+           border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+  button:hover { border-color: var(--soft); }
+  .keys { color: var(--soft); font-size: 13px; margin-left: auto; display: flex; gap: 14px; align-items: center; }
+  .keys span { display: inline-flex; gap: 5px; align-items: center; }
+
+  .frames { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .frame .cap { font-size: 13.5px; margin: 0 0 8px; }
+  .frame .cap b { font-weight: 600; margin-right: 6px; color: var(--accent); }
+  .frame .doc { pointer-events: none; }
+
+  /* Chinese mode keeps the candidate bar, for comparison. */
+  .zh { position: relative; padding: 22px 26px 70px; font: 17px/1.75 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--doc-ink); }
+  .zh u { text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  .cands { position: absolute; left: 26px; top: 62px; display: flex; align-items: center; height: 34px; padding: 0 4px;
+           background: var(--hint-bg); border-radius: 13px; border: 1px solid var(--hint-border); box-shadow: var(--hint-shadow);
+           font: 16px/1 "PingFang SC", "Microsoft YaHei UI", sans-serif; color: var(--hint-text); }
+  .cands span { padding: 0 9px; height: 26px; display: flex; align-items: center; gap: 5px; border-radius: 9px; }
+  .cands i { font: normal 11px/1 "Segoe UI", sans-serif; color: var(--hint-typed); }
+  .cands .on { background: var(--accent); color: #fff; }
+  .cands .on i { color: rgba(255,255,255,.85); }
+
+  ul.rules { margin: 0; padding-left: 20px; color: var(--soft); font-size: 14px; }
+  ul.rules li { margin: 3px 0; }
+  ul.rules b { color: var(--ink); font-weight: 600; }
+  @media (max-width: 720px) { .frames { grid-template-columns: 1fr; } .keys { margin-left: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>英文预测 · 样式设想</h1>
+  <p class="lead">英文模式下不出候选框，按键照常直接进程序。输入法只在光标下面放一个小提示，按 Tab 才把它补进去。</p>
+
+  <div class="app">
+    <div class="bar">记事本 — 无标题<span class="mode">英</span></div>
+    <div class="doc" id="doc"><span class="placeholder" id="ph">点这里，直接打英文试试，比如 hel、beau、tomo、yest、thank …</span></div>
+    <textarea id="ta" aria-label="打字" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+  </div>
+  <p class="zhnote" id="zhnote" hidden>现在是中文输入：先按 Shift 切到英文再打。英文预测只在英文模式下出现，中文模式里还是候选条。</p>
+  <div class="tools">
+    <button id="play">▶ 自动演示</button>
+    <button id="clear">清空</button>
+    <button id="theme">深色</button>
+    <div class="keys">
+      <span><kbd>Tab</kbd> 补全</span>
+      <span><kbd>Esc</kbd> 关掉提示</span>
+      <span>继续打字 = 忽略</span>
+    </div>
+  </div>
+  <p class="note">猜词用两个刚训练的英文模型各占一半：一个看前面 3 个词的词组模型，一个看整句前文的神经网络。它们从 200 万句英文例句和 400 万句电影字幕里学来。第一次打开要加载约 40 MB，稍等几秒。</p>
+
+  <h2>一步一步看</h2>
+  <p class="note">提示里灰色是你已经打的，黑色是要补上的；它和你打的字左边对齐。</p>
+  <div class="frames" id="frames"></div>
+
+  <h2>中文模式不变</h2>
+  <p class="note">打拼音时还是现在的候选条；英文提示比它小一号，只有一个词，一眼就能分清。</p>
+  <div class="app">
+    <div class="bar">记事本 — 无标题<span class="mode">中</span></div>
+    <div class="zh">今天<u>ni hao</u><span class="caret"></span>
+      <div class="cands">
+        <span class="on"><i>1</i>你好</span><span><i>2</i>拟好</span><span><i>3</i>你</span><span><i>4</i>呢</span><span><i>5</i>尼</span>
+      </div>
+    </div>
+  </div>
+
+  <h2>什么时候出现</h2>
+  <ul class="rules">
+    <li><b>从第一个字母起</b>就可能出现，只要按前文看有一个词明显最可能；拿不准就不出。</li>
+    <li><b>打完一个词按空格</b>，如果下一个词很好猜（thank → you、looking → forward），也会提示。</li>
+    <li><b>Tab 只在提示出现时被输入法拿走</b>；平时 Tab 照常给程序，表格、缩进不受影响。</li>
+    <li><b>移动光标、点鼠标、换窗口</b>都会清空重来；密码框里不出现。</li>
+    <li>补全只补字母，不自动加空格，后面接标点也不用删。</li>
+  </ul>
+</main>
+
+<script src="english-model.js"></script>
+<script src="english-neural.js"></script>
+<script>
+// Two trained models, mixed half and half (tools/en_ngram.py, tools/train_en_lm.py):
+//   MODEL  (english-model.js)   a word 4-gram model, interpolated Kneser-Ney;
+//   NEURAL (english-neural.js)  a word LSTM with an adaptive softmax, weights in int8.
+// Both learned from 2 million Tatoeba sentences and English film subtitles.
+const THETA = 0.2;   // a hint shows when its share of all words with these letters is at least this
+const MIX = 0.5;     // weight of the n-gram model
+const NAMES = new Set(["tom", "mary", "john", "ken", "jim", "jack", "bob", "alice", "sami", "layla", "muiriel"]);
+
+// First index in [0, n) at which less(i) is false.
+function lower(n, less) {
+  let a = 0, b = n;
+  while (a < b) { const m = (a + b) >> 1; if (less(m)) a = m + 1; else b = m; }
+  return a;
+}
+
+// ---- n-gram ----
+const W = MODEL.words;
+const P1 = MODEL.p1.map(n => Math.exp(-n / 8));
+const CUM = [0];
+for (const p of P1) CUM.push(CUM[CUM.length - 1] + p);
+const HIST = new Map(Object.entries(MODEL.hist));
+const W_INDEX = new Map(W.map((w, i) => [w, i]));
+const range = prefix => [lower(W.length, i => W[i] < prefix), lower(W.length, i => W[i] < prefix + "\x7f")];
+
+// P(w | ctx) for likely words with this prefix (and `extra`), by word index, and the prefix's total.
+function ngramScores(ctx, prefix, extra) {
+  const [lo, hi] = range(prefix);
+  const hs = [];
+  for (let k = Math.min(3, ctx.length); k >= 1; k--) {
+    const h = ctx.slice(ctx.length - k).join(" ");
+    if (HIST.has(h)) hs.push(HIST.get(h));
+  }
+  const within = ([, , pairs]) => {
+    const m = new Map();
+    let i = lower(pairs.length / 2, j => pairs[2 * j] < lo);
+    for (; i < pairs.length / 2 && pairs[2 * i] < hi; i++) m.set(pairs[2 * i], pairs[2 * i + 1]);
+    return m;
+  };
+  const follow = hs.map(within);
+  const cand = new Set();
+  for (const m of follow) for (const w of m.keys()) cand.add(w);
+  const top = [];
+  for (let i = lo; i < hi && i < lo + 4000; i++) top.push(i);
+  top.sort((a, b) => P1[b] - P1[a]).slice(0, 8).forEach(i => cand.add(i));
+  for (const w of extra) { const i = W_INDEX.get(w); if (i !== undefined && i >= lo && i < hi) cand.add(i); }
+  const p = new Map([...cand].map(w => [w, P1[w]]));
+  let mass = CUM[hi] - CUM[lo];
+  for (let j = hs.length - 1; j >= 0; j--) {
+    const [z, back] = hs[j], m = follow[j];
+    let cp = 0;
+    for (const a of m.values()) cp += a;
+    for (const w of cand) p.set(w, (m.get(w) || 0) / z + back * p.get(w));
+    mass = cp / z + back * mass;
+  }
+  return [p, mass];
+}
+
+// ---- neural ----
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const f32 = s => new Float32Array(bytes(s).buffer);
+const mat = m => ({ rows: m.rows, cols: m.cols, q: new Int8Array(bytes(m.q).buffer), s: f32(m.scale) });
+const N = {
+  words: NEURAL.words, emb: mat(NEURAL.emb), wih: mat(NEURAL.w_ih), whh: mat(NEURAL.w_hh), b: f32(NEURAL.b),
+  pw: mat(NEURAL.proj_w), pb: f32(NEURAL.proj_b), head: mat(NEURAL.head),
+  tails: NEURAL.tails.map(([a, b]) => [mat(a), mat(b)]), cut: NEURAL.cutoffs,
+};
+N.index = new Map(N.words.map((w, i) => [w, i]));
+N.sorted = N.words.map((w, i) => i).filter(i => i >= 4).sort((a, b) => N.words[a] < N.words[b] ? -1 : 1);
+const H = N.whh.cols;
+function mv(M, x, out, add) {
+  for (let r = 0; r < M.rows; r++) {
+    let acc = 0;
+    const o = r * M.cols;
+    for (let c = 0; c < M.cols; c++) acc += M.q[o + c] * x[c];
+    out[r] = acc * M.s[r] + (add ? add[r] : 0);
+  }
+  return out;
+}
+const sig = x => 1 / (1 + Math.exp(-x));
+function step(state, id) {
+  const E = N.emb.cols, x = new Float32Array(E);
+  for (let c = 0; c < E; c++) x[c] = N.emb.q[id * E + c] * N.emb.s[id];
+  const g = mv(N.wih, x, new Float32Array(4 * H), N.b);
+  const g2 = mv(N.whh, state.h, new Float32Array(4 * H));
+  const h = new Float32Array(H), c = new Float32Array(H);
+  for (let k = 0; k < H; k++) {
+    const i = sig(g[k] + g2[k]), f = sig(g[H + k] + g2[H + k]);
+    const u = Math.tanh(g[2 * H + k] + g2[2 * H + k]), o = sig(g[3 * H + k] + g2[3 * H + k]);
+    c[k] = f * state.c[k] + i * u;
+    h[k] = o * Math.tanh(c[k]);
+  }
+  return { h, c };
+}
+function logSoftmax(v) {
+  let m = -Infinity;
+  for (const x of v) m = Math.max(m, x);
+  let s = 0;
+  for (const x of v) s += Math.exp(x - m);
+  const l = m + Math.log(s);
+  return v.map(x => x - l);
+}
+// Probabilities of every word in the vocabulary after the state's words.
+function distribution(state) {
+  const e = mv(N.pw, state.h, new Float32Array(N.pw.rows), N.pb);
+  const head = logSoftmax(mv(N.head, e, new Float32Array(N.head.rows)));
+  const p = new Float32Array(N.words.length);
+  const short = N.cut[0];
+  for (let i = 0; i < short; i++) p[i] = Math.exp(head[i]);
+  N.tails.forEach(([a, b], t) => {
+    const lp = logSoftmax(mv(b, mv(a, e, new Float32Array(a.rows)), new Float32Array(b.rows)));
+    for (let i = 0; i < lp.length; i++) p[N.cut[t] + i] = Math.exp(head[short + t] + lp[i]);
+  });
+  return p;
+}
+// States and distributions for contexts seen recently, so each keystroke only does new work.
+const memo = new Map();
+function neuralDist(ctx) {
+  const key = ctx.join(" ");
+  if (memo.has(key)) {
+    // Kept as a step on the way to a longer context: its distribution is made when first asked for.
+    const e = memo.get(key);
+    if (!e.p) e.p = distribution(e.state);
+    return e.p;
+  }
+  let k = ctx.length - 1, state = null;
+  while (k > 0 && !memo.has(ctx.slice(0, k).join(" "))) k--;
+  if (k > 0) state = memo.get(ctx.slice(0, k).join(" ")).state;
+  else { state = { h: new Float32Array(H), c: new Float32Array(H) }; k = 0; }
+  for (let i = k; i < ctx.length; i++) {
+    state = step(state, N.index.has(ctx[i]) ? N.index.get(ctx[i]) : 1);
+    if (memo.size > 500) memo.clear();
+    memo.set(ctx.slice(0, i + 1).join(" "), { state, p: i === ctx.length - 1 ? distribution(state) : null });
+  }
+  return memo.get(key).p;
+}
+
+// ---- together ----
+// The lowercase words before the caret in this sentence, as the models saw them in training.
+function context(before) {
+  const seg = before.split(/[.!?;:"()\[\]\n]/).pop();
+  const words = (seg.match(/[A-Za-z]+(?:'[A-Za-z]+)*/g) || []).map(w => w.toLowerCase()).map(w => NAMES.has(w) ? "<name>" : w);
+  return ["<s>", ...words];
+}
+
+// The most likely word starting with `prefix` after `ctx`, and its share of all words starting so.
+function predict(ctx, prefix) {
+  const p = neuralDist(ctx);
+  const lo = lower(N.sorted.length, i => N.words[N.sorted[i]] < prefix);
+  const hi = lower(N.sorted.length, i => N.words[N.sorted[i]] < prefix + "\x7f");
+  const ids = N.sorted.slice(lo, hi);
+  if (!ids.length) {
+    const [pg, mg] = ngramScores(ctx, prefix, []);
+    let best = null;
+    for (const [w, v] of pg) if (best === null || v > pg.get(best)) best = w;
+    return best === null ? [null, 0] : [W[best], pg.get(best) / mg];
+  }
+  let massN = 0;
+  for (const i of ids) massN += p[i];
+  const top = ids.slice().sort((a, b) => p[b] - p[a]).slice(0, 20).map(i => N.words[i]);
+  const [pg, massG] = ngramScores(ctx, prefix, top);
+  let best = null, bestP = -1;
+  for (const [w, v] of pg) {
+    const ni = N.index.get(W[w]);
+    const pw = MIX * v + (1 - MIX) * (ni === undefined ? 0 : p[ni]);
+    if (pw > bestP) { best = W[w]; bestP = pw; }
+  }
+  const total = MIX * massG + (1 - MIX) * massN;
+  return best === null || total <= 0 ? [null, 0] : [best, bestP / total];
+}
+
+// Is there one guess worth showing? Returns the whole word, as it should be written, or null.
+function guess(before, prefix) {
+  if (prefix && !/^[A-Za-z']+$/.test(prefix)) return null;
+  const low = prefix.toLowerCase();
+  const [w, share] = predict(context(before), low);
+  if (w === null || share < THETA) return null;
+  // Tab must save at least one key, and the letters typed must not already be the word.
+  if (w === low || w.length < low.length + 2) return null;
+  const shown = MODEL.display[w] || (w === "i" || w.startsWith("i'") ? "I" + w.slice(1) : w);
+  return prefix && prefix[0] !== prefix[0].toLowerCase() ? shown[0].toUpperCase() + shown.slice(1)
+       : prefix ? prefix + shown.slice(prefix.length) : shown;
+}
+const keepCase = (typed, w) => typed[0] === typed[0].toUpperCase() ? w[0].toUpperCase() + w.slice(1) : w;
+const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+
+// Draw the text, the caret and, if any, the hint into a .doc element.
+function render(el, text, opts = {}) {
+  const m = text.match(/([A-Za-z']*)$/);
+  const word = m[1], before = text.slice(0, text.length - word.length);
+  // After a word and a space, the hint is for the next word; it stays only right after the space.
+  const atNext = !word && /[A-Za-z]\s$/.test(text);
+  const g = opts.off ? null : (word ? guess(before, word) : atNext ? guess(before, "") : null);
+  el.querySelectorAll(".hint, .txt, .cur, .caret").forEach(n => n.remove());
+  el.insertAdjacentHTML("beforeend",
+    `<span class="txt">${esc(before)}</span><span class="cur">${esc(word)}</span><span class="caret${opts.live ? " live" : ""}"></span>`);
+  const hint = document.createElement("div");
+  hint.className = "hint";
+  if (g) hint.innerHTML = `<span><span class="typed">${esc(word)}</span><span class="rest">${esc(g.slice(word.length))}</span></span><kbd>Tab</kbd>`;
+  else hint.hidden = true;
+  el.appendChild(hint);
+  const cur = el.querySelector(word ? ".cur" : ".caret").getBoundingClientRect();
+  const box = el.getBoundingClientRect();
+  hint.style.left = (cur.left - box.left - 10) + "px";
+  hint.style.top = (cur.bottom - box.top + 5) + "px";
+  return g;
+}
+
+// The live editor.
+const doc = document.getElementById("doc"), ph = document.getElementById("ph");
+let text = "", dismissed = false, current = null, playing = false;
+function draw() {
+  ph.style.display = text ? "none" : "";
+  current = render(doc, text, { live: true, off: dismissed });
+}
+// What is typed goes into a real, invisible text box, so whatever an input method commits arrives too.
+const ta = document.getElementById("ta"), zh = document.getElementById("zhnote");
+const toEnd = () => { ta.selectionStart = ta.selectionEnd = ta.value.length; };
+doc.addEventListener("mousedown", e => { e.preventDefault(); ta.focus(); toEnd(); });
+ta.addEventListener("focus", () => { doc.classList.add("focused"); draw(); });
+ta.addEventListener("blur", () => { doc.classList.remove("focused"); draw(); });
+ta.addEventListener("compositionstart", () => { zh.hidden = false; });
+ta.addEventListener("compositionend", () => { zh.hidden = true; });
+ta.addEventListener("input", () => {
+  if (playing) return;
+  text = ta.value;
+  // Esc hides the hint for this word only; the next word starts afresh.
+  if (!/[A-Za-z']$/.test(text)) dismissed = false;
+  draw();
+});
+ta.addEventListener("keydown", e => {
+  if (playing) { e.preventDefault(); return; }
+  if (e.key === "Tab") {
+    // Taken only while a hint shows; otherwise it does what Tab always does.
+    if (!current) return;
+    e.preventDefault();
+    accept();
+    return;
+  }
+  if (e.key === "Escape") { dismissed = true; draw(); return; }
+  // This demo keeps the caret at the end.
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) e.preventDefault();
+});
+function accept() {
+  const word = text.match(/([A-Za-z']*)$/)[1];
+  text += current.slice(word.length);
+  ta.value = text; toEnd();
+  dismissed = false;
+  draw();
+}
+document.getElementById("clear").onclick = () => { text = ""; ta.value = ""; dismissed = false; draw(); ta.focus(); };
+document.getElementById("theme").onclick = e => {
+  document.body.classList.toggle("dark");
+  e.target.textContent = document.body.classList.contains("dark") ? "浅色" : "深色";
+  draw(); drawFrames();
+};
+
+// Typing on its own, with pauses where the hint is worth looking at.
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+document.getElementById("play").onclick = async () => {
+  if (playing) return;
+  playing = true; text = ""; ta.value = ""; dismissed = false; ta.focus(); draw();
+  // Types like a person who presses Tab as soon as the hint is the word they want.
+  const script = "Thank you for your help. I will call you tomorrow morning.\nLet me know if you have any questions.";
+  const put = async c => { text += c; ta.value = text; draw(); await sleep(c === " " ? 140 : 85 + Math.random() * 60); };
+  for (const part of script.match(/[A-Za-z']+|[^A-Za-z']+/g)) {
+    if (!/[A-Za-z]/.test(part)) { for (const c of part) await put(c); continue; }
+    for (let k = 0; k <= part.length; k++) {
+      if (current && current.toLowerCase() === part.toLowerCase()) { await sleep(750); accept(); await sleep(350); break; }
+      if (k < part.length) await put(part[k]);
+    }
+  }
+  toEnd();
+  playing = false;
+};
+
+// The still frames.
+const FRAMES = [
+  ["①", "打到一半，提示出现", "Call me tomo"],
+  ["②", "按 Tab，补上剩下的字母", "Call me tomorrow"],
+  ["③", "打完一个词加空格，猜下一个词", "Thank "],
+  ["④", "拿不准，就不出提示", "Do you want to "],
+];
+function drawFrames() {
+  const box = document.getElementById("frames");
+  box.innerHTML = FRAMES.map(([n, cap]) => `<div class="frame"><p class="cap"><b>${n}</b>${cap}</p>
+    <div class="app"><div class="bar">记事本<span class="mode">英</span></div><div class="doc small"></div></div></div>`).join("");
+  box.querySelectorAll(".doc").forEach((el, i) => render(el, FRAMES[i][2]));
+}
+drawFrames();
+draw();
+window.addEventListener("resize", () => { draw(); drawFrames(); });
+</script>
+</body>
+</html>

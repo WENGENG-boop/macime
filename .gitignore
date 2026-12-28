@@ -1,0 +1,13 @@
+# Built, downloaded or trained: made again by the scripts in tools/.
+/target/
+/.venv/
+/third_party/
+__pycache__/
+*.exe
+/design/*.js
+
+# The dictionaries, the models and, in data/user, what the user typed and their keys.
+/data/
+
+# The copy that Windows runs on this computer.
+/installed/
