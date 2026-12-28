@@ -84,6 +84,17 @@ Invoke-Step 'files' {
     Copy-Item "$From\data\shared\LICENSE-rime-ice.txt" "$stage\licenses\GPL-3.0.txt" -Force
 }
 
+Invoke-Step 'does it type, for a new user?' {
+    $env:MACIME_ROOT = $stage
+    try { $said = & "$built\cli.exe" keys jintian | Out-String } finally { Remove-Item Env:MACIME_ROOT }
+    # The first candidate; compared by number because the console may not show Chinese.
+    if ($LASTEXITCODE -or $said -notmatch '\[1 \S+\]') { throw "the files to be installed do not work: $said" }
+    # What cli learned from that. It must not go to anybody, nor into the name below.
+    Remove-Item "$stage\data\bench" -Recurse -Force -ErrorAction SilentlyContinue
+}
+$odd = Get-ChildItem "$stage\data" | Where-Object { $_.Name -notin 'shared', 'build', 'lm', 'en', 'version.txt' }
+if ($odd) { throw "not to be installed: $($odd.FullName)" }
+
 # The name of these dictionaries and models: made from what is in them.
 $list = Get-ChildItem "$stage\data" -Recurse -File | Where-Object Name -ne 'version.txt' | Sort-Object FullName
 $sums = ($list | ForEach-Object { $_.FullName.Substring($stage.Length) + ' ' + (Get-FileHash $_.FullName).Hash }) -join "`n"
@@ -91,15 +102,6 @@ $sha = [Security.Cryptography.SHA256]::Create()
 $data = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sums))[0..3] | ForEach-Object { $_.ToString('x2') })
 [IO.File]::WriteAllText("$stage\data\version.txt", $data)
 
-Invoke-Step 'does it type, for a new user?' {
-    $new = Join-Path $dist 'newuser'
-    if (Test-Path $new) { Remove-Item $new -Recurse -Force }
-    $env:MACIME_ROOT = $stage
-    $env:MACIME_USER = $new
-    try { $said = & "$built\cli.exe" keys jintian | Out-String } finally { Remove-Item Env:MACIME_ROOT, Env:MACIME_USER }
-    # The first candidate; compared by number because the console may not show Chinese.
-    if ($LASTEXITCODE -or $said -notmatch '\[1 \S+\]') { throw "the files to be installed do not work: $said" }
-}
 foreach ($f in 'macime_tsf.dll', 'macime-server.exe', 'macime-settings.exe') {
     $raw = [IO.File]::ReadAllBytes("$stage\$f")
     $text = [Text.Encoding]::UTF8.GetString($raw)
