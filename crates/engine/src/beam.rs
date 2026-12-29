@@ -38,6 +38,11 @@ impl Chars {
                 put(&mut initial, &reading[..2], c);
             }
         }
+        // Readings in the dictionaries (现代汉语词典) that the table lacks: 那 nèi as in 那个 nèige,
+        // 颤 zhàn as in 颤栗, 拚 pàn as in 拚命. Machines that write pinyin give 那 as nei too.
+        for (c, reading) in [('那', "nei"), ('颤', "zhan"), ('拚', "pan")] {
+            put(&mut full, reading, c);
+        }
         Ok(Chars { full, initial })
     }
 

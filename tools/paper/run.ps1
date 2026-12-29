@@ -10,8 +10,8 @@ param(
     [int]$Rows = 0,
     [string[]]$Only = @(),
     [string[]]$Env = @(),
-    # One thread each: half of the processor stays free.
-    [int]$Processes = 8,
+    # One thread each, below normal priority: most of the processor stays free.
+    [int]$Processes = 6,
     [switch]$Force,
     # Another build of the command, to compare engines.
     [string]$Build = 'paper'
@@ -61,6 +61,8 @@ while ($todo.Count -or $running.Count) {
         $env:MACIME_TAG = "$Name$w"
         $p = Start-Process $cli -ArgumentList 'predict', $s, "`"$file`"", $columns[$w], "`"$part\$s$Name.$w.$i`"", $i, $pieces -NoNewWindow -PassThru -RedirectStandardError "$part\$s$Name.$w.$i.err"
         $null = $p.Handle
+        # Behind whatever the user does meanwhile, typing above all.
+        try { $p.PriorityClass = 'BelowNormal' } catch {}
         $running += @{ p = $p; what = "$s$Name.$w.$i" }
     }
     Start-Sleep -Milliseconds 100
@@ -71,11 +73,11 @@ while ($todo.Count -or $running.Count) {
 }
 foreach ($j in $joins) {
     $s, $w, $to = $j
-    foreach ($x in '', '.decoder') {
+    foreach ($x in '', '.decoder', '.end', '.sep') {
         $files = 0..($pieces - 1) | ForEach-Object { "$part\$s$Name.$w.$_$x" } | Where-Object { Test-Path $_ }
         if (-not $files) { continue }
         $lines = $files | ForEach-Object { [IO.File]::ReadAllLines($_) }
-        $target = if (-not $x) { $to } elseif ($env:MACIME_FEATS) { "$out\feats$Name.$w.txt" } else { "$out\decoder$Name.$w.tsv" }
+        $target = if (-not $x) { $to } elseif ($x -ne '.decoder') { "$out\$($x.Substring(1))$Name.$w.txt" } elseif ($env:MACIME_FEATS) { "$out\feats$Name.$w.txt" } else { "$out\decoder$Name.$w.tsv" }
         [IO.File]::WriteAllLines($target, [string[]]$lines)
     }
 }
