@@ -409,6 +409,13 @@ impl Llama {
             .map(|c| c.char_indices().map(|(at, ch)| self.index.get(&ch).map_or(UNKNOWN, |&id| self.logp(&memo.seen[&c[..at]].1, id))).sum())
             .collect()
     }
+
+    /// log P(c | text before, prefix) for each of `chars`, for the model's own search (beam.rs).
+    /// `score_memo` has read `prefix`.
+    pub fn next_memo(&self, memo: &Memo, prefix: &str, chars: &[char]) -> Vec<f32> {
+        let next = &memo.seen[prefix].1;
+        chars.iter().map(|c| self.index.get(c).map_or(UNKNOWN, |&id| self.logp(next, id))).collect()
+    }
 }
 
 #[cfg(test)]

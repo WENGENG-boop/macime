@@ -79,12 +79,15 @@ pub struct Weights {
     pub rime_rank: f32,
     /// For one that rime did not offer.
     pub not_rime: f32,
+    /// And more for one that only the model's own search found (beam.rs), not the decoder.
+    pub model_only: f32,
 }
 
 impl Weights {
     pub fn key(&self, f: &Features) -> f32 {
         let r = f.rime.map_or(self.not_rime, |i| self.rime_rank * (1.0 + i as f32).ln());
-        f.lm + self.gram * f.gram + self.dict * f.dict - r
+        let only = if f.rime.is_none() && f.dec.is_none() { self.model_only } else { 0.0 };
+        f.lm + self.gram * f.gram + self.dict * f.dict - r - only
     }
 }
 #[derive(Clone, Debug)]
@@ -94,4 +97,6 @@ pub struct Features {
     pub dict: f32,
     pub rime: Option<usize>,
     pub dec: Option<usize>,
+    /// Place among the model's own sentences (beam.rs).
+    pub beam: Option<usize>,
 }

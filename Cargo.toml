@@ -5,7 +5,7 @@ members = ["crates/engine", "crates/cli", "crates/ui", "crates/ipc", "crates/tsf
 # The version of macime: tools/release.ps1 publishes it as v0.1.0, and the installed copies compare
 # theirs with that.
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [profile.release]

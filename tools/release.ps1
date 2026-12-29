@@ -75,6 +75,9 @@ Invoke-Step 'files' {
     # compiled ones go.
     robocopy "$From\data\shared" "$stage\data\shared" /MIR /XD cn_dicts /XF rime_ice.dict.yaml 'mi_bench_*' /NJH /NJS /NDL /NFL /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw 'could not copy data\shared' }
+    # But the single characters by reading, which the model's own search reads (engine beam.rs):
+    # beside the programs, so that the update with programs only brings it.
+    Copy-Item "$From\data\shared\cn_dicts\8105.dict.yaml" $stage -Force
     robocopy "$From\data\user\build" "$stage\data\build" /MIR /XF 'mi_bench_*' /NJH /NJS /NDL /NFL /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw 'could not copy data\user\build' }
     # The models. Copy-Item stops if one is not there; robocopy would not say so.

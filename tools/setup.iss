@@ -77,6 +77,8 @@ Type: files; Name: "{app}\data\en\*"
 Source: "{#Stage}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs; BeforeInstall: MakeRoom
 #endif
 Source: "{#Stage}\rime.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MakeRoom
+; Single characters by reading (rime-ice, GPL-3.0), for the model's own search.
+Source: "{#Stage}\8105.dict.yaml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#Stage}\macime-settings.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MakeRoom
 Source: "{#Stage}\macime_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MakeRoom; AfterInstall: Register

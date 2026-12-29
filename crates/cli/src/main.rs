@@ -5,6 +5,7 @@
 //!   cli flow <schema> <quan|jian>     word-by-word typing with commits
 //!   cli dump <schema> <kind> <scheme> <k> <out.tsv>   candidates for reranking experiments
 //!   cli detect                        detection accuracy on the benchmark sentences
+//!   cli predict <system> <rows.tsv> <column> <out> <shard> <shards>   candidates for the paper's test set
 use crossterm::{
     cursor, event,
     event::{Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -190,6 +191,97 @@ fn lmscore(ctx: &str, cands: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// For the paper: the first ten candidates of one system for every row of a test set, so that all
+/// scores are computed in one place (tools/paper/score.py) and systems can be compared row by row.
+/// Rows: id, text before, the last words of it as "text|letters ...", target, then one column per way
+/// of typing with the letters of each character set apart ("jin t w s"). Lines out: id, candidates.
+///   rime, rime+gram   librime with the rime-ice dictionary, without and with the Wanxiang grammar
+///   rerank            rime+gram, its list reordered by Evil-1
+///   full              the engine; a second file, .decoder, has its decoder's own order
+///   lm, lm-given      Evil-1 alone (beam.rs), on the letters as typed and cut into syllables
+fn predict(system: &str, file: &str, column: usize, out: &str, shard: usize, shards: usize) -> Result<(), String> {
+    const KEEP: usize = 10;
+    let raw = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let rows: Vec<Vec<&str>> = raw.lines().skip(1).map(|l| l.split('\t').collect()).enumerate().filter(|(i, _)| i % shards == shard).map(|(_, r)| r).collect();
+    // The same as the engine keeps: the end of what is there. MACIME_NOCTX=1: nobody sees any of it.
+    let alone = std::env::var("MACIME_NOCTX").is_ok_and(|v| v == "1");
+    let context = |r: &[&str]| -> String { if alone { String::new() } else { r[1].chars().skip(r[1].chars().count().saturating_sub(32)).collect() } };
+    let (mut lines, mut decoder) = (String::new(), String::new());
+    if system.starts_with("lm") {
+        let p = Paths::project(&root());
+        let lm = engine::llama::Llama::load(&p.lm)?;
+        let chars = engine::beam::Chars::load(&p.shared.join("cn_dicts/8105.dict.yaml"))?;
+        // MACIME_BEAM: 16 is PinyinGPT's. MACIME_CUT: what a bare initial costs, tuned on the dev set.
+        let (width, cut) = (number("MACIME_BEAM", 16.0) as usize, number("MACIME_CUT", 2.0));
+        let mut took = vec![];
+        for r in &rows {
+            let mut state = lm.start();
+            lm.feed(&mut state, &context(r));
+            let typed = r[column].replace(' ', "");
+            let tokens: Vec<&str> = if system == "lm-given" { r[column].split(' ').collect() } else { vec![&typed] };
+            lines += &format!("{}\t{}\n", r[0], engine::beam::search(&lm, &chars, &state, &tokens, width, cut, KEEP, &mut took).join("\t"));
+        }
+        took.sort_by(|a, b| a.total_cmp(b));
+        let at = |p: f64| took[((took.len() - 1) as f64 * p) as usize];
+        if !took.is_empty() {
+            eprintln!("{system}: {} letters, median {:.1} ms, 90% {:.1}, 99% {:.1}", took.len(), at(0.5), at(0.9), at(0.99));
+        }
+    } else {
+        let tag = format!("predict-{}-{}-{shard}", system.replace('+', "-"), std::env::var("MACIME_TAG").unwrap_or_default());
+        let mut e = Engine::new_with(&scratch(&tag), None, "mi_bench_ms")?;
+        experiment(&mut e)?;
+        let feats = std::env::var("MACIME_FEATS").is_ok();
+        match system {
+            "rime" => (e.gram_on, _) = (false, e.set_lm(false)),
+            "rime+gram" => e.set_lm(false),
+            "rerank" => (e.pool_on, e.split_on) = (false, false),
+            "full" => {}
+            _ => return Err(format!("no system {system}")),
+        }
+        for r in &rows {
+            // rime sees earlier words only when they were typed in the same session.
+            e.restart_sessions()?;
+            e.set_habit(Habit::default());
+            for w in r[2].split(' ').filter(|w| !w.is_empty() && !alone) {
+                let (text, letters) = w.split_once('|').ok_or("word without letters")?;
+                e.set_context("");
+                type_letters(&mut e, letters);
+                e.commit_text(text);
+            }
+            e.set_context(&context(r));
+            type_letters(&mut e, &r[column].replace(' ', ""));
+            let list: Vec<String> = e.list_texts().into_iter().take(KEEP).collect();
+            lines += &format!("{}\t{}\n", r[0], list.join("\t"));
+            if feats {
+                // What there was to choose from: text|lm|gram|dict|place in rime's, the decoder's, the model's list.
+                let o = |v: Option<usize>| v.map_or(-1, |i| i as i64);
+                let items = e.last_pool.iter().map(|(t, x)| format!("{t}|{}|{}|{}|{}|{}|{}", x.lm, x.gram, x.dict, o(x.rime), o(x.dec), o(x.beam)));
+                decoder += &format!("{}\t{}\t{}\n", r[0], e.abbreviated() as u8, items.collect::<Vec<_>>().join("\t"));
+            } else if system == "full" {
+                let mut own: Vec<(usize, &String)> = e.last_pool.iter().filter_map(|(t, f)| Some((f.dec?, t))).collect();
+                own.sort();
+                let own: Vec<&str> = own.iter().take(KEEP).map(|x| x.1.as_str()).collect();
+                decoder += &format!("{}\t{}\n", r[0], own.join("\t"));
+            }
+            e.reset();
+        }
+        if system == "full" {
+            std::fs::write(format!("{out}.decoder"), decoder).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(out, lines).map_err(|e| e.to_string())
+}
+
+/// Letters into the composition; candidates are looked for only after the last one.
+fn type_letters(e: &mut Engine, letters: &str) {
+    e.reset();
+    let last = letters.len().max(1) - 1;
+    for (i, c) in letters.chars().enumerate() {
+        e.quiet = i < last;
+        e.key(Key::Char(c));
+    }
+}
+
 /// The size of the sentence decoder, for experiments.
 fn decoder_size(e: &mut Engine) -> Result<(), String> {
     // MACIME_DECODE=<words per stretch>,<beam>[,<sentences>]: decoder size, for experiments.
@@ -256,6 +348,7 @@ fn eflow(kind: &str, scheme: &str, half: &str, schema: &str, max: usize) -> Resu
         e.search = engine::decode::Search { dict: p[0], gram: p[1], per_word: p[2] };
     }
     decoder_size(&mut e)?;
+    experiment(&mut e)?;
     let mut feats_out = std::env::var("MACIME_FEATS").ok().map(|p| std::fs::File::create(p).map_err(|e| e.to_string())).transpose()?;
     let mut eng_hits = [0usize; 3];
     // MACIME_COMMIT=1: commit each target through the engine, so rime also sees the words before
@@ -605,11 +698,34 @@ fn show(e: &Engine) -> String {
     format!("{}  ({})\r\n{}", e.preedit().0, e.describe(), list.join(""))
 }
 
+/// A number from the environment, for experiments.
+fn number(k: &str, d: f32) -> f32 {
+    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+
+/// Settings for experiments that every benchmark takes from the environment:
+/// MACIME_WIDTH and MACIME_WIDTH1, sentences the model's own search keeps for spelled input and for
+/// input with initials (0: no such search); MACIME_CUT, what a bare initial costs there; MACIME_WEIGHTS<i> = gram,dict,rime_rank,not_rime,model_only for choosing
+/// among sentences, i = 0 fully spelled, 1 with initials, 2 four characters with initials.
+fn experiment(e: &mut Engine) -> Result<(), String> {
+    e.beam_width = [number("MACIME_WIDTH", e.beam_width[0] as f32) as usize, number("MACIME_WIDTH1", e.beam_width[1] as f32) as usize];
+    e.beam_cut = number("MACIME_CUT", e.beam_cut);
+    for (i, w) in e.sentence_weights.iter_mut().enumerate() {
+        if let Ok(v) = std::env::var(format!("MACIME_WEIGHTS{i}")) {
+            let p: Vec<f32> = v.split(',').map(|x| x.parse().map_err(|_| format!("MACIME_WEIGHTS{i}"))).collect::<Result<_, _>>()?;
+            let [gram, dict, rime_rank, not_rime, model_only] = p[..] else { return Err(format!("MACIME_WEIGHTS{i}: five numbers")) };
+            *w = engine::decode::Weights { gram, dict, rime_rank, not_rime, model_only };
+        }
+    }
+    Ok(())
+}
+
 /// How long the list takes after every letter, over `n` rows spread through a benchmark.
 fn speed(kind: &str, scheme: &str, n: usize) -> Result<(), String> {
     let col = column(scheme);
     let mut e = Engine::new_with(&scratch(&format!("speed{}", std::env::var("MACIME_TAG").unwrap_or_default())), None, "mi_bench_ms")?;
     decoder_size(&mut e)?;
+    experiment(&mut e)?;
     let all = rows(kind);
     let (mut took, mut before) = (vec![], vec![]);
     for r in all.iter().step_by((all.len() / n).max(1)).take(n) {
@@ -752,6 +868,9 @@ fn main() {
             }
             Ok(())
         })(),
+        ["predict", system, file, column, out, shard, shards] => {
+            predict(system, file, column.parse().unwrap(), out, shard.parse().unwrap(), shards.parse().unwrap())
+        }
         ["eflow", kind, scheme, half] => eflow(kind, scheme, half, "mi_bench_ms", engine::RERANK_MAX),
         ["eflow", kind, scheme, half, schema, max] => eflow(kind, scheme, half, schema, max.parse().unwrap()),
         ["deploy"] => {

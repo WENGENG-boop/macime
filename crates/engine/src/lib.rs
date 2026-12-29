@@ -1,3 +1,4 @@
+pub mod beam;
 pub mod decode;
 pub mod detect;
 pub mod english;
@@ -327,6 +328,16 @@ pub struct Engine {
     /// How the decoder's search scores words.
     pub search: decode::Search,
     pub beam: usize,
+    /// Characters by reading, for the model's own search (beam.rs), and that search: over whole
+    /// syllables only, and with bare initials too.
+    chars: Option<beam::Chars>,
+    searches: [beam::Search; 2],
+    /// Sentences it keeps per letter, [fully spelled, with initials]; 0: no such search.
+    pub beam_width: [usize; 2],
+    /// What a bare initial costs there.
+    pub beam_cut: f32,
+    /// For choosing among sentences: fully spelled, with initials, four characters with initials.
+    pub sentence_weights: [Weights; 3],
     /// The last choice made among sentences, for benchmarks: text and features.
     pub last_pool: Vec<(String, Features)>,
     /// Type punctuation as it is on the keyboard instead of its Chinese form.
@@ -349,17 +360,21 @@ const HISTORY_MAX: usize = 64;
 /// with initials 79.0% at 0, 79.6% at 2, 79.5% at 3..; whole sentences with initials no different.
 const GRAM_ABBREV_MAX: usize = 2;
 const HISTORY_KEEP: usize = 32;
-/// Weights for choosing among candidates, tuned on the even half of the benchmark from features the
-/// engine dumped (cli eflow, MACIME_FEATS); the numbers here are for the odd half. With Evil-1 as
-/// the character model little else is needed: the many weights that helped a small model only
-/// did harm (spelled sentences 84.4% -> 85.4% without them, with initials 51.1% -> 52.6%).
-const SENTENCE: Weights = Weights { gram: 0.0, dict: 0.1, rime_rank: 0.0, not_rime: 0.0 };
+/// Weights for choosing among sentences, [fully spelled, with initials], fitted by maximum
+/// likelihood on the tuning set (data/paper/tune.tsv, tools/paper/tune.py) from features the
+/// engine dumped (MACIME_FEATS). The model decides; what the others add is that a sentence only
+/// the model's own search found is less often meant. On held-out halves: spelled 74.4% -> 75.7%,
+/// with initials 43.8% -> 44.3%.
+const SENTENCE: Weights = Weights { gram: 0.04, dict: 0.0, rime_rank: 0.1, not_rime: 0.7, model_only: 1.15 };
+const SENTENCE_INITIALS: Weights = Weights { gram: 0.04, dict: 0.0, rime_rank: 0.0, not_rime: 0.2, model_only: 0.7 };
 /// Four characters with initials are as often a word (an idiom, a name) as a sentence: there rime's
-/// order counts. Words 77.5% -> 90%, sentences 54% -> 51%.
-const SENTENCE_FOUR: Weights = Weights { gram: 0.0, dict: 0.375, rime_rank: 1.5, not_rime: 6.0 };
+/// order counts. Words 77.5% -> 90%, sentences 54% -> 51% (on Tatoeba's even half).
+const SENTENCE_FOUR: Weights = Weights { gram: 0.0, dict: 0.375, rime_rank: 1.5, not_rime: 6.0, model_only: 0.0 };
 /// Words, [full spelling, with initials]: 93.6% and 75.2% of those there is a choice for.
-const WORD: [Weights; 2] =
-    [Weights { gram: 0.1, dict: 0.2, rime_rank: 0.8, not_rime: 4.8 }, Weights { gram: 0.0, dict: 0.1, rime_rank: 0.5, not_rime: 0.0 }];
+const WORD: [Weights; 2] = [
+    Weights { gram: 0.1, dict: 0.2, rime_rank: 0.8, not_rime: 4.8, model_only: 0.0 },
+    Weights { gram: 0.0, dict: 0.1, rime_rank: 0.5, not_rime: 0.0, model_only: 0.0 },
+];
 /// Shortest first candidate the decoder runs for, with initials and fully spelled.
 const POOL_MIN_CHARS: usize = 4;
 const POOL_MIN_FULL: usize = 5;
@@ -386,6 +401,14 @@ const SPLIT_PER: usize = 3;
 const SPLIT_KEEP: usize = 6;
 /// A decoder sentence that rime did not make is listed only this near the top.
 const DECODED_KEEP: usize = 4;
+/// The model's own search (beam.rs): sentences kept per letter, [fully spelled, with initials], and
+/// what a bare initial costs. On the tuning set, with initials (1200 rows each), 16 -> 32: half the
+/// syllables cut 50.8% -> 52.1%, all 23.9% -> 25.3%, words cut 62.9% -> 63.2%; 8 loses 4 points.
+/// Spelled out, 32 is worth less than half a point. Per key at 16 and 32: 90% within
+/// 66 and 77 ms, 99% within 104 and 129 ms (with initials, Tatoeba sentences, one thread busy).
+/// The cost was chosen on Tatoeba's even half; 0 to 6 make no difference that shows.
+const BEAM_WIDTH: [usize; 2] = [16, 32];
+const BEAM_CUT: f32 = 2.0;
 
 impl Engine {
     pub fn new(paths: &Paths, shuangpin: Option<&str>) -> Result<Engine, String> {
@@ -413,6 +436,14 @@ impl Engine {
             _ => None,
         };
         let lm = if paths.lm.exists() { Some(Llama::load(&paths.lm)?) } else { None };
+        // Single characters by reading, for the model's own search: in the project with the other
+        // dictionaries, in an installed copy beside the programs (so that it is not part of the data,
+        // and an update that only brings programs can bring it too).
+        let chars_file = [paths.shared.join("cn_dicts/8105.dict.yaml"), paths.dll.with_file_name("8105.dict.yaml")].into_iter().find(|p| p.exists());
+        let chars = match chars_file {
+            Some(f) if lm.is_some() => Some(beam::Chars::load(&f)?),
+            _ => None,
+        };
         let shuang = reader.shuang_schema.as_ref().map(|id| rime.session(id)).transpose()?;
         let side = [rime.session(QUANPIN)?, rime.session(reader.schema(Mode::Shuangpin))?];
         let habit_file = paths.user.join("habit.txt");
@@ -472,6 +503,11 @@ impl Engine {
             dec_keep: decode::KEEP,
             search: decode::SEARCH,
             beam: decode::BEAM,
+            chars,
+            searches: [beam::Search::new(true), beam::Search::new(false)],
+            beam_width: BEAM_WIDTH,
+            beam_cut: BEAM_CUT,
+            sentence_weights: [SENTENCE, SENTENCE_INITIALS, SENTENCE_FOUR],
             last_pool: vec![],
         })
     }
@@ -611,28 +647,42 @@ impl Engine {
         let (gram, words) = self.grammar.as_ref().unwrap();
         let decoded =
             decode::sentences(gram, words, &context, &input, |i, j| cache.get(&(i, j)).cloned().unwrap_or_default(), lens, self.beam, self.dec_keep, self.search);
-        let mut pool: Vec<(String, Option<usize>, Option<usize>)> =
-            self.list[..run].iter().enumerate().map(|(i, c)| (c.text.clone(), Some(i), None)).collect();
-        for (k, (_, t)) in decoded.iter().enumerate() {
-            match pool.iter_mut().find(|p| &p.0 == t) {
-                Some(p) => p.2 = Some(k),
-                None => pool.push((t.clone(), None, Some(k))),
+        // Where each is in rime's list, the decoder's, and that of the model's own search.
+        type Places = [Option<usize>; 3];
+        let mut pool: Vec<(String, Places)> = self.list[..run].iter().enumerate().map(|(i, c)| (c.text.clone(), [Some(i), None, None])).collect();
+        let mut add = |t: &str, by: usize, k: usize| match pool.iter_mut().find(|p| p.0 == t) {
+            Some(p) => p.1[by] = Some(k),
+            None => {
+                let mut places = [None; 3];
+                places[by] = Some(k);
+                pool.push((t.to_string(), places));
             }
+        };
+        for (k, (_, t)) in decoded.iter().enumerate() {
+            add(t, 1, k);
+        }
+        for (k, t) in self.model_sentences(&input, abbreviated).iter().enumerate() {
+            add(t, 2, k);
         }
         if pool.len() < 2 {
             return false;
         }
+        let (gram, words) = self.grammar.as_ref().unwrap();
         let four = abbreviated == 1 && n < 5;
         let segments: Vec<(f32, f32)> = pool.iter().map(|p| gram::segment(gram, words, &context, &p.0)).collect();
         let t2 = t0.elapsed();
         let texts: Vec<String> = pool.iter().map(|p| p.0.clone()).collect();
         let lp = self.lm_scores(&texts.iter().map(|s| s.as_str()).collect::<Vec<_>>());
         let t3 = t0.elapsed();
-        let w = if four { SENTENCE_FOUR } else { SENTENCE };
+        let w = match (four, abbreviated) {
+            (true, _) => self.sentence_weights[2],
+            (false, 1) => self.sentence_weights[1],
+            _ => self.sentence_weights[0],
+        };
         let mut scored: Vec<(f32, usize)> = vec![];
-        for (k, (text, ri, di)) in pool.iter().enumerate() {
+        for (k, (text, [rime, dec, beam])) in pool.iter().enumerate() {
             let (dict, g) = segments[k];
-            let f = Features { lm: lp[k], gram: g, dict, rime: *ri, dec: *di };
+            let f = Features { lm: lp[k], gram: g, dict, rime: *rime, dec: *dec, beam: *beam };
             scored.push((w.key(&f), k));
             self.last_pool.push((text.clone(), f));
         }
@@ -651,8 +701,8 @@ impl Engine {
         let mode = self.mode;
         let mut head = vec![];
         for (at, &(_, k)) in scored.iter().enumerate() {
-            let (text, ri, _) = &pool[k];
-            match ri {
+            let (text, [rime, ..]) = &pool[k];
+            match rime {
                 Some(i) => head.push(Candidate { text: text.clone(), source: Source::Rime(mode, *i) }),
                 // A sentence rime did not make only takes room near the top.
                 None if at < DECODED_KEEP => head.push(Candidate { text: text.clone(), source: Source::Decoded }),
@@ -670,6 +720,19 @@ impl Engine {
 
     fn abbreviated_input(&self) -> bool {
         has_initial(&self.rime.preedit(self.quan).0)
+    }
+
+    /// Sentences for the letters that the model makes by itself, best first.
+    fn model_sentences(&mut self, letters: &str, abbreviated: usize) -> Vec<String> {
+        let width = self.beam_width[abbreviated];
+        if width == 0 || self.chars.is_none() || self.lm.is_none() {
+            return vec![];
+        }
+        // This also makes the memo, or starts it over.
+        self.lm_scores(&[]);
+        let (lm, chars, memo) = (self.lm.as_ref().unwrap(), self.chars.as_ref().unwrap(), &mut self.lm_memo.as_mut().unwrap().1);
+        let found = self.searches[abbreviated].run(lm, chars, memo, letters, width, self.beam_cut);
+        found.iter().map(|x| x.1.clone()).collect()
     }
 
     /// log P(text | history) for each text, reusing prefixes scored since the history last changed.
@@ -749,7 +812,7 @@ impl Engine {
             for (i, k) in keys.iter_mut().enumerate() {
                 let (dict, g) = gram::segment(gram, words, &self.history, &self.list[i].text);
                 let rime = matches!(self.list[i].source, Source::Rime(..)).then_some(i);
-                let f = Features { lm: lp[i], gram: g, dict, rime, dec: None };
+                let f = Features { lm: lp[i], gram: g, dict, rime, dec: None, beam: None };
                 *k = w.key(&f);
                 self.last_pool.push((self.list[i].text.clone(), f));
             }
@@ -964,6 +1027,9 @@ impl Engine {
         self.on_gram = false;
         self.spans.clear();
         self.splits.clear();
+        for s in &mut self.searches {
+            s.clear();
+        }
         self.locked = false;
         self.latin = None;
         self.reading = None;
