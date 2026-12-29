@@ -81,13 +81,15 @@ pub struct Weights {
     pub not_rime: f32,
     /// And more for one that only the model's own search found (beam.rs), not the decoder.
     pub model_only: f32,
+    /// Times the model's log probability that the text ends after it (Features::end).
+    pub end: f32,
 }
 
 impl Weights {
     pub fn key(&self, f: &Features) -> f32 {
         let r = f.rime.map_or(self.not_rime, |i| self.rime_rank * (1.0 + i as f32).ln());
         let only = if f.rime.is_none() && f.dec.is_none() { self.model_only } else { 0.0 };
-        f.lm + self.gram * f.gram + self.dict * f.dict - r - only
+        f.lm + self.gram * f.gram + self.dict * f.dict - r - only + self.end * f.end
     }
 }
 #[derive(Clone, Debug)]
@@ -99,4 +101,8 @@ pub struct Features {
     pub dec: Option<usize>,
     /// Place among the model's own sentences (beam.rs).
     pub beam: Option<usize>,
+    /// log P(the text ends here: [SEP] or a mark that closes a clause comes next), 0 when not
+    /// asked for; `sep` the same for [SEP] alone.
+    pub end: f32,
+    pub sep: f32,
 }

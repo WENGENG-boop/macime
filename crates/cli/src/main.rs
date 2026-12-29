@@ -206,7 +206,7 @@ fn predict(system: &str, file: &str, column: usize, out: &str, shard: usize, sha
     // The same as the engine keeps: the end of what is there. MACIME_NOCTX=1: nobody sees any of it.
     let alone = std::env::var("MACIME_NOCTX").is_ok_and(|v| v == "1");
     let context = |r: &[&str]| -> String { if alone { String::new() } else { r[1].chars().skip(r[1].chars().count().saturating_sub(32)).collect() } };
-    let (mut lines, mut decoder) = (String::new(), String::new());
+    let (mut lines, mut decoder, mut ends, mut seps) = (String::new(), String::new(), String::new(), String::new());
     if system.starts_with("lm") {
         let p = Paths::project(&root());
         let lm = engine::llama::Llama::load(&p.lm)?;
@@ -257,6 +257,11 @@ fn predict(system: &str, file: &str, column: usize, out: &str, shard: usize, sha
                 let o = |v: Option<usize>| v.map_or(-1, |i| i as i64);
                 let items = e.last_pool.iter().map(|(t, x)| format!("{t}|{}|{}|{}|{}|{}|{}", x.lm, x.gram, x.dict, o(x.rime), o(x.dec), o(x.beam)));
                 decoder += &format!("{}\t{}\t{}\n", r[0], e.abbreviated() as u8, items.collect::<Vec<_>>().join("\t"));
+                // In the same order, for tune.py --extra.
+                for (to, which) in [(&mut ends, 0), (&mut seps, 1)] {
+                    let v = e.last_pool.iter().map(|(_, x)| [x.end, x.sep][which].to_string());
+                    *to += &format!("{}\t{}\n", r[0], v.collect::<Vec<_>>().join("\t"));
+                }
             } else if system == "full" {
                 let mut own: Vec<(usize, &String)> = e.last_pool.iter().filter_map(|(t, f)| Some((f.dec?, t))).collect();
                 own.sort();
@@ -267,6 +272,10 @@ fn predict(system: &str, file: &str, column: usize, out: &str, shard: usize, sha
         }
         if system == "full" {
             std::fs::write(format!("{out}.decoder"), decoder).map_err(|e| e.to_string())?;
+        }
+        if feats {
+            std::fs::write(format!("{out}.end"), ends).map_err(|e| e.to_string())?;
+            std::fs::write(format!("{out}.sep"), seps).map_err(|e| e.to_string())?;
         }
     }
     std::fs::write(out, lines).map_err(|e| e.to_string())
@@ -706,15 +715,22 @@ fn number(k: &str, d: f32) -> f32 {
 /// Settings for experiments that every benchmark takes from the environment:
 /// MACIME_WIDTH and MACIME_WIDTH1, sentences the model's own search keeps for spelled input and for
 /// input with initials (0: no such search); MACIME_CUT, what a bare initial costs there; MACIME_WEIGHTS<i> = gram,dict,rime_rank,not_rime,model_only for choosing
-/// among sentences, i = 0 fully spelled, 1 with initials, 2 four characters with initials.
+/// among sentences, i = 0 fully spelled, 1 with initials, 2 four characters with initials, and a
+/// sixth number, the weight of the model's guess that the text ends there. With MACIME_FEATS that
+/// guess is worked out whatever its weight.
 fn experiment(e: &mut Engine) -> Result<(), String> {
     e.beam_width = [number("MACIME_WIDTH", e.beam_width[0] as f32) as usize, number("MACIME_WIDTH1", e.beam_width[1] as f32) as usize];
     e.beam_cut = number("MACIME_CUT", e.beam_cut);
+    e.ends_on = std::env::var_os("MACIME_FEATS").is_some();
     for (i, w) in e.sentence_weights.iter_mut().enumerate() {
         if let Ok(v) = std::env::var(format!("MACIME_WEIGHTS{i}")) {
             let p: Vec<f32> = v.split(',').map(|x| x.parse().map_err(|_| format!("MACIME_WEIGHTS{i}"))).collect::<Result<_, _>>()?;
-            let [gram, dict, rime_rank, not_rime, model_only] = p[..] else { return Err(format!("MACIME_WEIGHTS{i}: five numbers")) };
-            *w = engine::decode::Weights { gram, dict, rime_rank, not_rime, model_only };
+            let (gram, dict, rime_rank, not_rime, model_only, end) = match p[..] {
+                [a, b, c, d, f] => (a, b, c, d, f, w.end),
+                [a, b, c, d, f, g] => (a, b, c, d, f, g),
+                _ => return Err(format!("MACIME_WEIGHTS{i}: five or six numbers")),
+            };
+            *w = engine::decode::Weights { gram, dict, rime_rank, not_rime, model_only, end };
         }
     }
     Ok(())

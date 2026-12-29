@@ -311,6 +311,8 @@ pub struct Engine {
     splits: HashMap<String, Vec<String>>,
     /// Inputs that read as fewer characters than this keep the plain reordering.
     pub pool_min_chars: usize,
+    /// Work out Features::end also when no weight asks for it (for tune.py).
+    pub ends_on: bool,
     /// Off: no decoder (for comparisons).
     pub pool_on: bool,
     /// Also for input without initials.
@@ -365,15 +367,15 @@ const HISTORY_KEEP: usize = 32;
 /// engine dumped (MACIME_FEATS). The model decides; what the others add is that a sentence only
 /// the model's own search found is less often meant. On held-out halves: spelled 74.4% -> 75.7%,
 /// with initials 43.8% -> 44.3%.
-const SENTENCE: Weights = Weights { gram: 0.04, dict: 0.0, rime_rank: 0.1, not_rime: 0.7, model_only: 1.15 };
-const SENTENCE_INITIALS: Weights = Weights { gram: 0.04, dict: 0.0, rime_rank: 0.0, not_rime: 0.2, model_only: 0.7 };
+const SENTENCE: Weights = Weights { gram: 0.04, dict: 0.0, rime_rank: 0.1, not_rime: 0.7, model_only: 1.15, end: 0.0 };
+const SENTENCE_INITIALS: Weights = Weights { gram: 0.04, dict: 0.0, rime_rank: 0.0, not_rime: 0.2, model_only: 0.7, end: 0.0 };
 /// Four characters with initials are as often a word (an idiom, a name) as a sentence: there rime's
 /// order counts. Words 77.5% -> 90%, sentences 54% -> 51% (on Tatoeba's even half).
-const SENTENCE_FOUR: Weights = Weights { gram: 0.0, dict: 0.375, rime_rank: 1.5, not_rime: 6.0, model_only: 0.0 };
+const SENTENCE_FOUR: Weights = Weights { gram: 0.0, dict: 0.375, rime_rank: 1.5, not_rime: 6.0, model_only: 0.0, end: 0.0 };
 /// Words, [full spelling, with initials]: 93.6% and 75.2% of those there is a choice for.
 const WORD: [Weights; 2] = [
-    Weights { gram: 0.1, dict: 0.2, rime_rank: 0.8, not_rime: 4.8, model_only: 0.0 },
-    Weights { gram: 0.0, dict: 0.1, rime_rank: 0.5, not_rime: 0.0, model_only: 0.0 },
+    Weights { gram: 0.1, dict: 0.2, rime_rank: 0.8, not_rime: 4.8, model_only: 0.0, end: 0.0 },
+    Weights { gram: 0.0, dict: 0.1, rime_rank: 0.5, not_rime: 0.0, model_only: 0.0, end: 0.0 },
 ];
 /// Shortest first candidate the decoder runs for, with initials and fully spelled.
 const POOL_MIN_CHARS: usize = 4;
@@ -491,6 +493,7 @@ impl Engine {
             spans: HashMap::new(),
             splits: HashMap::new(),
             pool_min_chars: POOL_MIN_CHARS,
+            ends_on: false,
             pool_on: true,
             pool_full: true,
             split_on: true,
@@ -679,10 +682,14 @@ impl Engine {
             (false, 1) => self.sentence_weights[1],
             _ => self.sentence_weights[0],
         };
+        let ends = match self.lm_memo.as_mut().zip(self.lm.as_ref()) {
+            Some(((_, memo), lm)) if w.end != 0.0 || self.ends_on => lm.end_memo(memo, &texts.iter().map(|s| s.as_str()).collect::<Vec<_>>()),
+            _ => vec![(0.0, 0.0); texts.len()],
+        };
         let mut scored: Vec<(f32, usize)> = vec![];
         for (k, (text, [rime, dec, beam])) in pool.iter().enumerate() {
             let (dict, g) = segments[k];
-            let f = Features { lm: lp[k], gram: g, dict, rime: *rime, dec: *dec, beam: *beam };
+            let f = Features { lm: lp[k], gram: g, dict, rime: *rime, dec: *dec, beam: *beam, end: ends[k].0, sep: ends[k].1 };
             scored.push((w.key(&f), k));
             self.last_pool.push((text.clone(), f));
         }
@@ -812,7 +819,7 @@ impl Engine {
             for (i, k) in keys.iter_mut().enumerate() {
                 let (dict, g) = gram::segment(gram, words, &self.history, &self.list[i].text);
                 let rime = matches!(self.list[i].source, Source::Rime(..)).then_some(i);
-                let f = Features { lm: lp[i], gram: g, dict, rime, dec: None, beam: None };
+                let f = Features { lm: lp[i], gram: g, dict, rime, dec: None, beam: None, end: 0.0, sep: 0.0 };
                 *k = w.key(&f);
                 self.last_pool.push((self.list[i].text.clone(), f));
             }

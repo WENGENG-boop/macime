@@ -18,7 +18,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 # powershell -File hands "a,b" over as one string.
-$Systems, $Ways, $Env, $Only = $Systems, $Ways, $Env, $Only | ForEach-Object { , @($_ | ForEach-Object { $_ -split ',' }) }
+$Systems, $Ways, $Only = $Systems, $Ways, $Only | ForEach-Object { , @($_ | ForEach-Object { $_ -split ',' }) }
+# A value may hold commas (MACIME_WEIGHTS0=0.04,0,...): split only before the next NAME=.
+$Env = @($Env | ForEach-Object { $_ -split ',(?=[A-Z_][A-Z0-9_]*=)' })
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $cli = "$root\target\$Build\release\cli.exe"
 $file = "$root\data\paper\$Set.tsv"

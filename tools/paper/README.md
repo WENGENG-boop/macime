@@ -21,6 +21,12 @@ Tuning, never on the test set:
   candidates of each source, and weights fitted by maximum likelihood (scored on held-out halves).
 - `rescore.py`, `ngram.py`: other scores for the same candidates (another model; character n-grams
   counted from the PD, TP and LCCC training splits).
+- `make_prefix.py`: `data/paper/prefix.tsv`, the tuning rows cut in the middle, as when the user has
+  not typed the whole clause yet. What helps whole clauses must not hurt these.
+
+Tried and left out: the model's guess that the text ends after a candidate (`[SEP]` or a mark that
+closes a clause next; `MACIME_WEIGHTS0` sixth number). Whole clauses, held-out halves: 76.1% ->
+77.3% (TP 64.0 -> 67.4); cut clauses: TP 69.9 -> 66.4, wiki 61.3 -> 58.8; and 20% slower.
 
 ## Rules
 

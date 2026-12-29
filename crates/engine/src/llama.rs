@@ -10,6 +10,10 @@ use std::path::Path;
 
 const CLS: usize = 2;
 const UNK: usize = 1;
+/// The end of a text, as it was trained.
+const SEP: usize = 3;
+/// Marks that close a clause.
+const CLOSE: &str = "，。！？；…～,!?;~";
 /// The score of a character it does not have: rarer than any it has.
 const UNKNOWN: f32 = -18.0;
 const BLOCK: usize = 32;
@@ -407,6 +411,24 @@ impl Llama {
         candidates
             .iter()
             .map(|c| c.char_indices().map(|(at, ch)| self.index.get(&ch).map_or(UNKNOWN, |&id| self.logp(&memo.seen[&c[..at]].1, id))).sum())
+            .collect()
+    }
+
+    /// For each text, log P(it ends here | text before, text): first that [SEP] or a mark that
+    /// closes a clause comes next, then [SEP] alone. Reads the texts whole into the memo
+    /// (`score_memo` stops one character short).
+    pub fn end_memo(&self, memo: &mut Memo, texts: &[&str]) -> Vec<(f32, f32)> {
+        let longer: Vec<String> = texts.iter().map(|t| format!("{t}。")).collect();
+        self.score_memo(memo, &longer.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+        let marks: Vec<usize> = std::iter::once(SEP).chain(CLOSE.chars().filter_map(|c| self.index.get(&c).copied())).collect();
+        texts
+            .iter()
+            .map(|t| {
+                let Some((_, next)) = memo.seen.get(*t) else { return (0.0, 0.0) };
+                let p: Vec<f32> = marks.iter().map(|&id| self.logp(next, id)).collect();
+                let top = p.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                (top + p.iter().map(|x| (x - top).exp()).sum::<f32>().ln(), p[0])
+            })
             .collect()
     }
 
