@@ -69,6 +69,9 @@ const TAB_TIMER: usize = 7;
 const TAB_MS: u32 = 40;
 /// And so it is after a while.
 const TAB_FOR: Duration = Duration::from_secs(120);
+/// Requests came in while this window was busy with something else: look again soon.
+const JOB_TIMER: usize = 9;
+const JOB_MS: u32 = 10;
 /// Whether there is a new version, as a boxed Found in the LPARAM.
 const WM_NEWS: u32 = WM_APP + 4;
 /// The user did something with the notice about it.
@@ -125,7 +128,16 @@ struct Job {
     conn: u64,
     req: Request,
     reply: mpsc::Sender<Reply>,
+    /// When the request came in.
+    at: Instant,
+    /// Not a request: the application closed the pipe (it gave up waiting, or it is gone).
+    gone: bool,
 }
+
+/// A key that waited this long for its turn is not waited for any more: the application gives up
+/// after 400 ms (tsf pipe.rs), types the letter itself and leaves its composition. One that is
+/// answered later than that but came sooner is caught when the application closes the pipe.
+const STALE: Duration = Duration::from_millis(400);
 
 struct Server {
     engine: Engine,
@@ -163,6 +175,9 @@ struct Server {
     jobs: mpsc::Receiver<Job>,
     /// Which pipe connection (application thread) spoke last.
     last: u64,
+    /// For tests, with a pipe of their own (MACIME_PIPE): stay busy this long after each key
+    /// (MACIME_TEST_BUSY_MS), as on a computer with no time to spare.
+    busy: Option<Duration>,
     caret: Option<RECT>,
     settings: Settings,
     settings_file: PathBuf,
@@ -200,6 +215,19 @@ impl Server {
     }
 
     fn handle(&mut self, job: Job) {
+        // The application does not wait for this any more, or is gone: it left its composition,
+        // so leave ours too. Otherwise the candidates of a composition that is no longer there stay
+        // on the screen, and the next letters are added to it.
+        let stale = matches!(job.req, Request::Key { .. }) && job.at.elapsed() > STALE;
+        if job.gone || stale {
+            let _ = job.reply.send(Reply::default());
+            if job.conn == self.last {
+                self.hide_hint();
+                self.engine.reset();
+                self.show();
+            }
+            return;
+        }
         if job.conn != self.last {
             // Another application: what was half typed there does not carry over, nor does context.
             self.hide_hint();
@@ -211,6 +239,7 @@ impl Server {
         }
         self.follow_settings();
         let mut reply = Reply::default();
+        let key = matches!(job.req, Request::Key { .. });
         match job.req {
             Request::Key { vk, ch } => {
                 self.stop_translation();
@@ -320,6 +349,9 @@ impl Server {
         }
         let _ = job.reply.send(reply);
         self.show();
+        if let Some(d) = self.busy.filter(|_| key) {
+            std::thread::sleep(d);
+        }
     }
 
     /// Once a day, ask on a thread of its own whether there is a new version.
@@ -1085,7 +1117,7 @@ fn serve(pipe: Pipe, conn: u64, tx: mpsc::Sender<Job>) {
         let reply = match std::str::from_utf8(&buf[..n as usize]).ok().and_then(Request::decode) {
             Some(req) => {
                 let (rtx, rrx) = mpsc::channel();
-                if tx.send(Job { conn, req, reply: rtx }).is_err() {
+                if tx.send(Job { conn, req, reply: rtx, at: Instant::now(), gone: false }).is_err() {
                     break;
                 }
                 unsafe {
@@ -1105,17 +1137,34 @@ fn serve(pipe: Pipe, conn: u64, tx: mpsc::Sender<Job>) {
         let _ = DisconnectNamedPipe(h);
         let _ = CloseHandle(h);
     }
+    // Whatever it was typing there is over.
+    let (rtx, _) = mpsc::channel();
+    if tx.send(Job { conn, req: Request::Reset, reply: rtx, at: Instant::now(), gone: true }).is_ok() {
+        unsafe {
+            let _ = PostMessageW(HWND(WINDOW.load(Ordering::Relaxed) as _), WM_JOB, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if m == WM_JOB {
+    if m == WM_JOB || (m == WM_TIMER && w.0 == JOB_TIMER) {
+        if m == WM_TIMER {
+            let _ = KillTimer(h, JOB_TIMER);
+        }
         SERVER.with(|s| {
-            // try_borrow: drawing the popup can pump messages back into this window.
-            if let Ok(mut s) = s.try_borrow_mut() {
-                if let Some(s) = s.as_mut() {
-                    while let Ok(job) = s.jobs.try_recv() {
-                        s.handle(job);
+            // try_borrow: drawing the popup can pump messages back into this window. Busy with a
+            // job, the loop below takes this one too; busy with something else, it would wait for
+            // the next key, so look again in a moment.
+            match s.try_borrow_mut() {
+                Ok(mut s) => {
+                    if let Some(s) = s.as_mut() {
+                        while let Ok(job) = s.jobs.try_recv() {
+                            s.handle(job);
+                        }
                     }
+                }
+                Err(_) => {
+                    SetTimer(h, JOB_TIMER, JOB_MS, None);
                 }
             }
         });
@@ -1286,6 +1335,17 @@ fn run() -> std::result::Result<(), String> {
     let first = Pipe(first);
     let (tx, rx) = mpsc::channel();
     unsafe {
+        // Every key waits for us, and the application gives up after 400 ms: go before programs
+        // that keep the processor busy (builds, tests), and do not let Windows slow us down as a
+        // program without a window in front (efficiency mode).
+        let me = GetCurrentProcess();
+        let _ = SetPriorityClass(me, ABOVE_NORMAL_PRIORITY_CLASS);
+        let fast = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0,
+        };
+        let _ = SetProcessInformation(me, ProcessPowerThrottling, &fast as *const _ as _, std::mem::size_of_val(&fast) as u32);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().map_err(e)?;
         let inst = GetModuleHandleW(None).map_err(e)?;
@@ -1324,6 +1384,7 @@ fn run() -> std::result::Result<(), String> {
         dictated: None,
         jobs: rx,
         last: 0,
+        busy: std::env::var("MACIME_TEST_BUSY_MS").ok().filter(|_| std::env::var_os("MACIME_PIPE").is_some()).and_then(|v| v.parse().ok()).map(Duration::from_millis),
         caret: None,
         settings: Settings::default(),
         settings_file: settings::file(&user),
