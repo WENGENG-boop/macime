@@ -9,8 +9,8 @@ and `data/paper/`, which git ignores.
    characters only), in batches of 50 per request.
 2. `make_set.py`: `data/paper/{test,dev,tune}.tsv` and `manifest.json` (sources, counts, SHA-256).
 3. `make_246.py`: `data/paper/c246.tsv` and the published outputs of other input methods.
-4. `run.ps1 -Set <test|tune|dev|c246> -Systems <...> -Ways <...>`: runs `cli predict`, 8 processes
-   of one thread each; `-Build` picks another build under `target/`, `-Rows` the first N per domain.
+4. `run.ps1 -Set <test|tune|dev|c246> -Systems <...> -Ways <...>`: runs `cli predict`, 6 processes
+   of one thread each at below normal priority; `-Build` picks another build under `target/`, `-Rows` the first N per domain.
    With `MACIME_FEATS=1` it also writes what the engine chose from (`feats<name>.<way>.txt`).
 5. `score.py <set> [system ...] [--against s] [--fold]`: top-1 and top-9 with 95% bootstrap
    intervals and McNemar's exact test, only over rows that every named system has.
